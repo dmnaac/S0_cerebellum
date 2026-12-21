@@ -58,6 +58,7 @@
 | `motion_control_node` | `rl_action_t` + `JOINT_STATE` | `motor_cmd_t` | 1kHz | 插值到 1kHz、PD 计算、输出限幅 |
 | `motor_driver_node` | `motor_cmd_t` | `joint_state_t` | 1kHz | SocketCAN 收发、电机状态机、错误码处理 |
 | `safety_monitor` | 所有 LCM 频道 | `safety_status_t` | 1kHz | 限位检查、超时保护、故障响应、E-Stop |
+| `state_light_node` | `STATE_STATUS` + `SAFETY_STATUS` | WS2812 SPI 灯效 | 20Hz | 显示启动、正常、切换、警告和急停状态 |
 | `logger_node` | 所有 LCM 频道 | 日志文件 | - | 记录时间序列数据用于回放分析 |
 
 ---
@@ -71,9 +72,9 @@
 | `JOINT_STATE` | `joint_state_t` | motor_driver_node | rl_policy_node, motion_control_node, safety_monitor, logger | 1kHz |
 | `ROBOT_STATE` | `robot_state_t` | sensor_node（聚合） | rl_policy_node, safety_monitor, logger | 100Hz |
 | `RL_ACTION` | `rl_action_t` | rl_policy_node | motion_control_node, safety_monitor, logger | 50~100Hz |
-| `STATE_STATUS` | `state_status_t` | rl_policy_node | safety_monitor, logger, debug_viz | 50~100Hz |
+| `STATE_STATUS` | `state_status_t` | rl_policy_node | safety_monitor, state_light_node, logger, debug_viz | 50~100Hz |
 | `MOTOR_CMD` | `motor_cmd_t` | motion_control_node | motor_driver_node, safety_monitor, logger | 1kHz |
-| `SAFETY_STATUS` | `safety_status_t` | safety_monitor | 所有节点 | 事件/1kHz |
+| `SAFETY_STATUS` | `safety_status_t` | safety_monitor | 所有节点、state_light_node | 事件/1kHz |
 | `POWER_STATUS` | `power_status_t` | power_board_node | safety_monitor, logger | 20Hz |
 | `POWER_CURRENTS` | `power_currents_t` | power_board_node | logger | 20Hz |
 | `POWER_CMD` | `power_cmd_t` | 任意节点 | power_board_node | 事件 |
@@ -148,6 +149,7 @@ struct motor_cmd_t {
 struct safety_status_t {
     int64_t utime;
     bool e_stop;
+    bool estop_pressed;  // debounced physical E-stop button state
     bool comm_timeout;
     uint8_t level;  // 0=normal, 1=warning, 2=fault
     string message;
@@ -341,7 +343,7 @@ public:
 | 电机故障 | motor_driver_node + safety_monitor | 监控错误码、过温、过流 |
 | 姿态异常 | safety_monitor | roll/pitch > 45° 触发保护 |
 | 心跳/看门狗 | safety_monitor | 关键节点互发心跳，丢失后电机进入零力模式 |
-| 急停 | safety_monitor + 硬件按钮 | 立即切断电机输出或进入 limp 模式 |
+| 急停 | safety_monitor + 硬件按钮 | libgpiod 轮询与去抖；稳定按下或读取失败时置位 E-Stop，并通过 `SAFETY_STATUS` 发布按钮状态 |
 
 ---
 
@@ -408,6 +410,7 @@ S0_cerebellum/
 │   │   ├── motion_control_node.cpp
 │   │   ├── motor_driver_node.cpp
 │   │   ├── safety_monitor_node.cpp
+│   │   ├── state_light_node.cpp
 │   │   └── logger_node.cpp
 │   ├── core/
 │   │   ├── state.cpp

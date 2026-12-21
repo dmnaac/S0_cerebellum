@@ -35,8 +35,11 @@ PID_MC=$!
 ./motor_driver_node "$PROJECT_ROOT/config/motors.yaml" &
 PID_MD=$!
 
-./safety_monitor_node &
+./safety_monitor_node "$PROJECT_ROOT/config/robot.yaml" &
 PID_SAFETY=$!
+
+./state_light_node "$PROJECT_ROOT/config/robot.yaml" &
+PID_STATE_LIGHT=$!
 
 ./logger_node &
 PID_LOGGER=$!
@@ -45,7 +48,7 @@ echo "All nodes started. Press Ctrl+C to stop."
 
 function cleanup {
     echo "Stopping nodes..."
-    kill $PID_POWER $PID_BATTERY $PID_CMD $PID_SENSOR $PID_RL $PID_MC $PID_MD $PID_SAFETY $PID_LOGGER 2>/dev/null || true
+    kill $PID_POWER $PID_BATTERY $PID_CMD $PID_SENSOR $PID_RL $PID_MC $PID_MD $PID_SAFETY $PID_STATE_LIGHT $PID_LOGGER 2>/dev/null || true
     wait
 }
 trap cleanup SIGINT SIGTERM

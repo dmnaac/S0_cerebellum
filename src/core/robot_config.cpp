@@ -52,6 +52,35 @@ bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
             config.imu.read_timeout_ms = imu["read_timeout_ms"].as<int>(config.imu.read_timeout_ms);
         }
 
+        if (root["estop"]) {
+            const auto& estop = root["estop"];
+            config.estop.enabled = estop["enabled"].as<bool>(config.estop.enabled);
+            config.estop.chip = estop["chip"].as<std::string>(config.estop.chip);
+            config.estop.line = estop["line"].as<unsigned int>(config.estop.line);
+            config.estop.bias = estop["bias"].as<std::string>(config.estop.bias);
+            config.estop.active_low = estop["active_low"].as<bool>(config.estop.active_low);
+            config.estop.poll_interval_ms =
+                estop["poll_interval_ms"].as<int>(config.estop.poll_interval_ms);
+            config.estop.debounce_ms = estop["debounce_ms"].as<int>(config.estop.debounce_ms);
+        }
+
+        if (root["state_light"]) {
+            const auto& light = root["state_light"];
+            config.state_light.enabled = light["enabled"].as<bool>(config.state_light.enabled);
+            config.state_light.device =
+                light["device"].as<std::string>(config.state_light.device);
+            config.state_light.speed_hz =
+                light["speed_hz"].as<uint32_t>(config.state_light.speed_hz);
+            config.state_light.brightness =
+                light["brightness"].as<int>(config.state_light.brightness);
+            config.state_light.update_period_ms =
+                light["update_period_ms"].as<int>(config.state_light.update_period_ms);
+            config.state_light.state_timeout_ms =
+                light["state_timeout_ms"].as<int>(config.state_light.state_timeout_ms);
+            config.state_light.safety_timeout_ms =
+                light["safety_timeout_ms"].as<int>(config.state_light.safety_timeout_ms);
+        }
+
         return true;
     } catch (const std::exception& e) {
         std::cerr << "Failed to load robot config: " << e.what() << std::endl;

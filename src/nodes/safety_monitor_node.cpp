@@ -8,12 +8,15 @@
 #include <quad/robot_state_t.hpp>
 #include <quad/safety_status_t.hpp>
 
+#include "core/robot_config.hpp"
+#include "drivers/estop_button.hpp"
+
 #include <chrono>
 #include <cmath>
 #include <iostream>
 #include <thread>
 
-// TODO: add joint limits, comm timeout, motor fault handling, E-Stop
+// TODO: add joint limits, comm timeout, motor fault handling
 
 // Power board voltage sanity bounds (V). TODO: tune to the actual battery
 // pack and VMBUS ratings once known from bench measurements.
@@ -35,6 +38,8 @@ constexpr int32_t POWER_FAULT_CRITICAL_MASK =
 
 struct SafetyContext {
     lcm::LCM lcm;
+    cerebellum::core::RobotConfig config;
+    cerebellum::drivers::EstopButton estop_button;
     quad::imu_t latest_imu;
     quad::joint_state_t latest_joints;
     quad::motor_cmd_t latest_motor_cmd;
@@ -49,6 +54,7 @@ struct SafetyContext {
     bool power_status_received = false;
     uint64_t last_battery_time = 0;
     bool battery_received = false;
+    bool estop_enabled = false;
 };
 
 void imuHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
@@ -185,12 +191,40 @@ void checkSafety(SafetyContext& ctx) {
             raiseLevel(ctx, 1, "Battery status timeout");
         }
     }
+
+    ctx.status.estop_pressed = ctx.estop_enabled && ctx.estop_button.pressed();
+    if (ctx.estop_enabled && ctx.estop_button.hasError()) {
+        ctx.status.level = 2;
+        ctx.status.e_stop = true;
+        ctx.status.message = "E-stop button read error";
+    }
+    if (ctx.status.estop_pressed) {
+        ctx.status.level = 2;
+        ctx.status.e_stop = true;
+        ctx.status.message = "E-stop button pressed";
+    }
 }
 
 int main(int argc, char** argv) {
+    std::string config_file = "config/robot.yaml";
+    if (argc > 1) {
+        config_file = argv[1];
+    }
+
     SafetyContext ctx;
     if (!ctx.lcm.good()) {
         std::cerr << "safety_monitor_node: LCM init failed" << std::endl;
+        return -1;
+    }
+
+    if (!cerebellum::core::loadRobotConfig(config_file, ctx.config)) {
+        std::cerr << "safety_monitor_node: failed to load " << config_file << std::endl;
+        return -1;
+    }
+
+    ctx.estop_enabled = ctx.config.estop.enabled;
+    if (ctx.estop_enabled && !ctx.estop_button.init(ctx.config.estop)) {
+        std::cerr << "safety_monitor_node: failed to initialize E-stop button" << std::endl;
         return -1;
     }
 
@@ -207,6 +241,13 @@ int main(int argc, char** argv) {
         auto start = std::chrono::steady_clock::now();
 
         ctx.lcm.handleTimeout(0);
+        if (ctx.estop_enabled) {
+            const int poll_result = ctx.estop_button.poll();
+            if (poll_result > 0 && ctx.estop_button.changed()) {
+                std::cerr << "E-stop button "
+                          << (ctx.estop_button.pressed() ? "pressed" : "released") << std::endl;
+            }
+        }
         checkSafety(ctx);
         ctx.status.utime = std::chrono::duration_cast<std::chrono::microseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -29,10 +30,32 @@ struct ImuConfig {
     int read_timeout_ms = 100;
 };
 
+struct EstopConfig {
+    bool enabled = true;
+    std::string chip = "/dev/gpiochip6";
+    unsigned int line = 5;
+    std::string bias = "disable";
+    bool active_low = true;
+    int poll_interval_ms = 20;
+    int debounce_ms = 30;
+};
+
+struct StateLightConfig {
+    bool enabled = true;
+    std::string device = "/dev/spidev0.0";
+    uint32_t speed_hz = 2400000;
+    int brightness = 8;
+    int update_period_ms = 50;
+    int state_timeout_ms = 500;
+    int safety_timeout_ms = 500;
+};
+
 struct RobotConfig {
     std::vector<MotorConfig> motors;
     Eigen::VectorXd default_stand_position;
     ImuConfig imu;
+    EstopConfig estop;
+    StateLightConfig state_light;
     double control_frequency;
     double policy_frequency;
     double max_roll;

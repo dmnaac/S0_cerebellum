@@ -12,6 +12,24 @@ imu:
   baud: 921600
   read_timeout_ms: 100
 
+estop:
+  enabled: true
+  chip: /dev/gpiochip6
+  line: 5
+  bias: disable
+  active_low: true
+  poll_interval_ms: 20
+  debounce_ms: 30
+
+state_light:
+  enabled: true
+  device: /dev/spidev0.0
+  speed_hz: 2400000
+  brightness: 8
+  update_period_ms: 50
+  state_timeout_ms: 500
+  safety_timeout_ms: 500
+
 default_stand_position:
   - 0.0   # LF hip
   - 0.7   # LF thigh

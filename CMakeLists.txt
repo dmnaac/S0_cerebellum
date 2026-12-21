@@ -11,8 +11,11 @@ option(BUILD_TESTS "Build tests" ON)
 # Find dependencies
 find_package(Threads REQUIRED)
 find_package(LCM REQUIRED)
+include(${LCM_USE_FILE})
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(yaml-cpp REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GPIOD REQUIRED IMPORTED_TARGET libgpiod)
 
 # Generate LCM types
 file(GLOB LCM_TYPES ${CMAKE_SOURCE_DIR}/lcm_types/quad/*.lcm)
@@ -22,7 +25,7 @@ lcm_wrap_types(
 )
 
 lcm_add_library(cerebellum_lcm CPP ${LCM_HEADERS})
-target_include_directories(cerebellum_lcm PUBLIC
+target_include_directories(cerebellum_lcm INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
 )
 
@@ -99,6 +102,19 @@ set(UTIL_SOURCES
     src/utils/config_parser.cpp
 )
 
+add_library(estop_button STATIC
+    src/drivers/estop_button.cpp
+)
+target_link_libraries(estop_button PUBLIC
+    Eigen3::Eigen
+    PkgConfig::GPIOD
+)
+
+add_library(state_light STATIC
+    src/drivers/state_light.cpp
+)
+target_link_libraries(state_light PUBLIC Threads::Threads)
+
 add_library(cerebellum_core STATIC
     ${CORE_SOURCES}
     ${DRIVER_SOURCES}
@@ -114,6 +130,7 @@ target_link_libraries(cerebellum_core PUBLIC
     lcm
     robstride_driver
     hipnuc_serial
+    estop_button
 )
 
 # Nodes
@@ -138,6 +155,19 @@ foreach(node ${NODES})
     target_link_libraries(${node} PRIVATE cerebellum_core)
 endforeach()
 
+add_executable(state_light_node
+    src/nodes/state_light_node.cpp
+    src/core/robot_config.cpp
+)
+target_link_libraries(state_light_node PRIVATE
+    state_light
+    Eigen3::Eigen
+    yaml-cpp
+    cerebellum_lcm
+    lcm
+)
+list(APPEND NODES state_light_node)
+
 if(UNIX)
     target_link_libraries(battery_node PRIVATE battery_bms)
 endif()
@@ -149,6 +179,12 @@ if(BUILD_TESTS)
 
     add_executable(test_can tests/test_can.cpp)
     target_link_libraries(test_can PRIVATE cerebellum_core)
+
+    add_executable(test_estop_button tests/test_estop_button.cpp)
+    target_link_libraries(test_estop_button PRIVATE estop_button)
+
+    add_executable(test_state_light tests/test_state_light.cpp)
+    target_link_libraries(test_state_light PRIVATE state_light)
 endif()
 
 # Install

@@ -12,15 +12,15 @@
 .
 ├── CMakeLists.txt          # CMake 构建脚本
 ├── README.md               # 本文件
-├── config/                 # 机器人、电机与状态机配置
+├── config/                 # 机器人、电机、状态机与硬件配置
 ├── docs/                   # 架构文档
 ├── include/                # 头文件
 ├── lcm_types/              # LCM 消息定义
 ├── scripts/                # 启动与配置脚本
 ├── src/                    # 源码
 │   ├── core/               # 核心工具（周期任务、滤波、配置、状态机）
-│   ├── drivers/            # 驱动（CAN、电机抽象、RobStride 适配器）
-│   ├── nodes/              # 7 个控制节点
+│   ├── drivers/            # CAN、电机、IMU、GPIO 急停与 SPI 状态灯驱动
+│   ├── nodes/              # 控制、安全与硬件节点
 │   ├── rl/                 # RL 策略模型抽象
 │   └── utils/              # 日志与配置解析
 ├── third_party/            # 外部引入代码（原样保留，不得修改）
@@ -38,6 +38,8 @@
 - Eigen3
 - yaml-cpp
 - pthread
+- libgpiod 1.x（急停 GPIO）
+- Linux spidev（WS2812 状态灯）
 - Linux SocketCAN (kernel built-in)
 - ONNX Runtime / RKNN Toolkit2 (for RL inference)
 
@@ -45,7 +47,9 @@
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake libeigen3-dev libyaml-cpp-dev
+sudo apt install -y \
+  build-essential cmake pkg-config acl \
+  libeigen3-dev libyaml-cpp-dev libgpiod-dev gpiod
 
 # Build and install LCM from source
 # https://github.com/lcm-proj/lcm
@@ -54,20 +58,34 @@ sudo apt install -y build-essential cmake libeigen3-dev libyaml-cpp-dev
 ## 构建
 
 ```bash
-mkdir build && cd build
-cmake ..
-make -j$(nproc)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+```
+
+只构建本次接入的急停、状态灯及其测试：
+
+```bash
+cmake --build build --target estop_button test_estop_button state_light_node test_state_light -j$(nproc)
 ```
 
 ## 运行
 
-### 1. 配置 CAN 接口
+### 1. 配置 GPIO 与 SPI 访问权限
+
+以下 ACL 命令给当前用户添加急停 GPIO 和状态灯 SPI 的读写权限：
+
+```bash
+sudo setfacl -m u:$USER:rw /dev/gpiochip6 /dev/spidev0.0
+getfacl /dev/gpiochip6 /dev/spidev0.0
+```
+
+### 2. 配置 CAN 接口
 
 ```bash
 sudo ./scripts/setup_can.sh
 ```
 
-### 2. 启动所有节点
+### 3. 启动所有节点
 
 ```bash
 ./scripts/launch.sh
@@ -83,16 +101,26 @@ sudo ./scripts/setup_can.sh
 ./build/rl_policy_node config/states.yaml config/robot.yaml
 ./build/motion_control_node
 ./build/motor_driver_node config/motors.yaml
-./build/safety_monitor_node
+./build/safety_monitor_node config/robot.yaml
+./build/state_light_node config/robot.yaml
 ./build/logger_node
 ```
 
 ## 测试
 
 ```bash
-cd build
-./test_lcm
-./test_can can0
+./build/test_lcm
+./build/test_estop_button
+./build/test_state_light
+./build/test_can can0
+```
+
+`test_estop_button` 和 `test_state_light` 验证去抖、灯效状态及 WS2812 编码逻辑，不访问硬件。`test_can can0` 需要已配置的实际 CAN 接口。
+
+状态灯节点可单独做 SPI 运行检查；收到 `SIGTERM` 后会退出并发送全灭帧：
+
+```bash
+timeout --preserve-status --signal=SIGTERM 3s ./build/state_light_node config/robot.yaml
 ```
 
 ## 电机驱动说明
@@ -108,6 +136,20 @@ cd build
 - `src/drivers/hipnuc_imu_driver.cpp` 是适配器，把 `hipnuc_serial_read()` 包装成 `ImuDriver` 接口（仅做字段映射与有效位转换）；
 - `sensor_node` 经 `createImuDriver()` 工厂创建驱动，串口参数（`port`/`baud`）在 `config/robot.yaml` 的 `imu:` 段配置；设备输出 1000Hz，按实际频率发布 `IMU`，`ROBOT_STATE` 聚合为 100Hz；
 - 坐标系保持设备原始轴向输出，依赖安装时 IMU 轴向与机体对齐（设备 COORD 设置影响四元数语义，上板需确认）。
+
+## 急停按钮
+
+- `safety_monitor_node` 通过 libgpiod 1.x 轮询物理按钮，默认使用 LubanCat 5 V2 的物理 PIN 16 映射：`/dev/gpiochip6`、line 5；实测按钮为低电平有效；
+- 默认 20ms 轮询、30ms 去抖，稳定按下后发布 `SAFETY_STATUS`：`e_stop=true`、`estop_pressed=true`，松开后恢复 `estop_pressed=false`；GPIO 读取失败也会触发 E-Stop；
+- 在 `config/robot.yaml` 的 `estop:` 段配置 `chip`、`line`、`active_low`、`bias`、`poll_interval_ms` 和 `debounce_ms`。无按钮的开发环境可设 `enabled: false`；
+- 按钮线路使用外部电阻时保持 `bias: disable`。运行前需确认引脚电压和 GPIO 映射，运行账户需有对应 GPIO 设备访问权限。
+
+## 状态灯
+
+- `state_light_node` 将原 SPI WS2812 测试代码封装为常驻驱动：`/dev/spidev0.0`、SPI mode 0、2.4MHz，RGB 按 GRB 编码，每颗灯 24bit 扩展为 72bit，帧尾保留 128 字节低电平复位区；
+- 默认两组 8 灯同步镜像，共驱动 16 颗灯珠，亮度为 `8/255`。启动或运动状态超时为蓝色慢闪，正常为绿色常亮，状态切换为蓝色常亮，警告为黄色闪烁，急停、严重故障或安全状态超时为红色快闪；
+- 节点订阅 `STATE_STATUS` 和 `SAFETY_STATUS`，安全灯效优先于运动灯效。启动、退出及 SPI 错误时发送全灭帧；
+- 在 `config/robot.yaml` 的 `state_light:` 段配置 SPI 设备、速率、亮度、刷新周期和消息超时。无状态灯的开发环境可设 `enabled: false`；运行账户需要 SPI 设备读写权限。
 
 ## BMS（电池保护板）
 
@@ -126,10 +168,9 @@ cd build
 
 ## 后续开发提示
 
-1. 在 `src/nodes/sensor_node.cpp` 中接入真实 IMU 驱动
-2. 在 `src/rl/` 中实现 `OnnxPolicy` / `RknnPolicy`
-3. 在 `src/nodes/rl_policy_node.cpp` 中加载训练好的策略模型
-4. 调整 `config/robot.yaml`、`config/motors.yaml`、`config/states.yaml` 中的机器人参数
+1. 在 `src/rl/` 中实现 `OnnxPolicy` / `RknnPolicy`
+2. 在 `src/nodes/rl_policy_node.cpp` 中加载训练好的策略模型
+3. 调整 `config/robot.yaml`、`config/motors.yaml`、`config/states.yaml` 中的机器人参数
 
 ## 状态机
 
