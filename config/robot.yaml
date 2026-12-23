@@ -1,9 +1,32 @@
 robot_name: quad_cerebellum
+urdf_path: config/urdf/quad_cerebellum.urdf
+enable_gravity_comp: false   # Bench safety default; enable once URDF inertias are verified
 control_frequency: 1000.0
 policy_frequency: 50.0
 max_roll: 0.785
 max_pitch: 0.785
 comm_timeout_us: 50000
+
+model:
+  imu_frame: imu_link
+  foot_frames:
+    - LF_foot
+    - RF_foot
+    - LH_foot
+    - RH_foot
+  joint_names:
+    - LF_HIP
+    - LF_THIGH
+    - LF_CALF
+    - RF_HIP
+    - RF_THIGH
+    - RF_CALF
+    - LH_HIP
+    - LH_THIGH
+    - LH_CALF
+    - RH_HIP
+    - RH_THIGH
+    - RH_CALF
 
 imu:
   protocol: hipnuc

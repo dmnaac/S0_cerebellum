@@ -14,8 +14,16 @@ find_package(LCM REQUIRED)
 include(${LCM_USE_FILE})
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(yaml-cpp REQUIRED)
+find_package(pinocchio REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GPIOD REQUIRED IMPORTED_TARGET libgpiod)
+find_package(tinyxml2 QUIET)
+if(TARGET tinyxml2::tinyxml2)
+    set(TINYXML2_TARGET tinyxml2::tinyxml2)
+else()
+    pkg_check_modules(TINYXML2 REQUIRED IMPORTED_TARGET tinyxml2)
+    set(TINYXML2_TARGET PkgConfig::TINYXML2)
+endif()
 
 # Generate LCM types
 file(GLOB LCM_TYPES ${CMAKE_SOURCE_DIR}/lcm_types/quad/*.lcm)
@@ -78,6 +86,7 @@ set(CORE_SOURCES
     src/core/periodic_task.cpp
     src/core/lowpass_filter.cpp
     src/core/robot_config.cpp
+    src/core/robot_model.cpp
     src/core/state.cpp
     src/core/state_machine.cpp
     src/core/static_state.cpp
@@ -126,6 +135,8 @@ target_link_libraries(cerebellum_core PUBLIC
     Threads::Threads
     Eigen3::Eigen
     yaml-cpp
+    pinocchio::pinocchio
+    ${TINYXML2_TARGET}
     cerebellum_lcm
     lcm
     robstride_driver
@@ -185,6 +196,9 @@ if(BUILD_TESTS)
 
     add_executable(test_state_light tests/test_state_light.cpp)
     target_link_libraries(test_state_light PRIVATE state_light)
+
+    add_executable(test_robot_model tests/test_robot_model.cpp)
+    target_link_libraries(test_robot_model PRIVATE cerebellum_core)
 endif()
 
 # Install

@@ -15,12 +15,20 @@ struct MotorConfig {
     std::string protocol;   // motor driver protocol, e.g. "robstride"
     int master_id = 0xFD;   // host CAN ID on the bus
     int actuator_type = 3;  // RobStride actuator model (3 = RS03)
-    double position_min;
-    double position_max;
-    double velocity_max;
-    double torque_max;
-    double kp_default;
-    double kd_default;
+    double kp_default = 50.0;
+    double kd_default = 2.0;
+};
+
+struct ModelConfig {
+    std::string urdf_path = "config/urdf/quad_cerebellum.urdf";
+    std::string imu_frame = "imu_link";
+    std::vector<std::string> foot_frames = {"LF_foot", "RF_foot", "LH_foot", "RH_foot"};
+    std::vector<std::string> joint_names = {
+        "LF_HIP", "LF_THIGH", "LF_CALF",
+        "RF_HIP", "RF_THIGH", "RF_CALF",
+        "LH_HIP", "LH_THIGH", "LH_CALF",
+        "RH_HIP", "RH_THIGH", "RH_CALF",
+    };
 };
 
 struct ImuConfig {
@@ -53,14 +61,16 @@ struct StateLightConfig {
 struct RobotConfig {
     std::vector<MotorConfig> motors;
     Eigen::VectorXd default_stand_position;
+    ModelConfig model;
     ImuConfig imu;
     EstopConfig estop;
     StateLightConfig state_light;
-    double control_frequency;
-    double policy_frequency;
-    double max_roll;
-    double max_pitch;
-    uint64_t comm_timeout_us;
+    bool enable_gravity_comp = false;
+    double control_frequency = 1000.0;
+    double policy_frequency = 50.0;
+    double max_roll = 0.785;
+    double max_pitch = 0.785;
+    uint64_t comm_timeout_us = 50000;
 };
 
 bool loadRobotConfig(const std::string& filepath, RobotConfig& config);

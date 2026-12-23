@@ -5,9 +5,13 @@
 #include <quad/user_cmd_t.hpp>
 
 #include "core/robot_config.hpp"
+#include "core/robot_model.hpp"
 #include "drivers/hipnuc_imu_driver.hpp"
 #include "drivers/imu_driver.hpp"
 #include "hipnuc_data.h"  // HIPNUC_STATUS_* bit definitions
+
+#include <Eigen/Core>
+#include <Eigen/Geometry>
 
 #include <chrono>
 #include <csignal>
@@ -30,6 +34,7 @@ constexpr int64_t ROBOT_STATE_PERIOD_US = 10000;  // 100 Hz aggregation
 struct SensorContext {
     lcm::LCM lcm;
     cerebellum::core::RobotConfig config;
+    cerebellum::core::RobotModel model;
     std::unique_ptr<cerebellum::drivers::ImuDriver> imu;
 
     quad::imu_t imu_msg{};
@@ -66,6 +71,33 @@ void fillImuMessage(SensorContext& ctx, const cerebellum::drivers::ImuData& data
     }
     if (data.valid & cerebellum::drivers::IMU_VALID_ACCEL) {
         for (int i = 0; i < 3; ++i) msg.accel[i] = data.accel[i];
+    }
+
+    // Apply URDF imu_link -> trunk extrinsic transform when available.
+    if (ctx.model.isLoaded() && ctx.model.hasImuFrame()) {
+        Eigen::Quaterniond q_imu(msg.quaternion[0], msg.quaternion[1],
+                                 msg.quaternion[2], msg.quaternion[3]);
+        Eigen::Vector3d gyro_imu(msg.gyro[0], msg.gyro[1], msg.gyro[2]);
+        Eigen::Vector3d accel_imu(msg.accel[0], msg.accel[1], msg.accel[2]);
+
+        Eigen::Quaterniond q_base;
+        Eigen::Vector3d gyro_base;
+        Eigen::Vector3d accel_base;
+        ctx.model.transformImuToBase(q_imu, gyro_imu, accel_imu,
+                                     q_base, gyro_base, accel_base);
+
+        if (data.valid & cerebellum::drivers::IMU_VALID_QUAT) {
+            msg.quaternion[0] = static_cast<float>(q_base.w());
+            msg.quaternion[1] = static_cast<float>(q_base.x());
+            msg.quaternion[2] = static_cast<float>(q_base.y());
+            msg.quaternion[3] = static_cast<float>(q_base.z());
+        }
+        if (data.valid & cerebellum::drivers::IMU_VALID_GYRO) {
+            for (int i = 0; i < 3; ++i) msg.gyro[i] = static_cast<float>(gyro_base[i]);
+        }
+        if (data.valid & cerebellum::drivers::IMU_VALID_ACCEL) {
+            for (int i = 0; i < 3; ++i) msg.accel[i] = static_cast<float>(accel_base[i]);
+        }
     }
 
     // Throttled convergence warning (ATT_CONV set = attitude not converged).
@@ -108,6 +140,12 @@ int main(int argc, char** argv) {
 
     if (!cerebellum::core::loadRobotConfig(config_file, ctx.config)) {
         std::cerr << "sensor_node: failed to load " << config_file << std::endl;
+        return -1;
+    }
+
+    if (!ctx.model.loadFromUrdf(ctx.config.model)) {
+        std::cerr << "sensor_node: failed to load URDF '"
+                  << ctx.config.model.urdf_path << "'" << std::endl;
         return -1;
     }
 

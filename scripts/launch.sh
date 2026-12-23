@@ -29,7 +29,7 @@ PID_SENSOR=$!
 ./rl_policy_node "$PROJECT_ROOT/config/states.yaml" "$PROJECT_ROOT/config/robot.yaml" &
 PID_RL=$!
 
-./motion_control_node &
+./motion_control_node "$PROJECT_ROOT/config/robot.yaml" "$PROJECT_ROOT/config/motors.yaml" &
 PID_MC=$!
 
 ./motor_driver_node "$PROJECT_ROOT/config/motors.yaml" &

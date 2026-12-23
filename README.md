@@ -12,13 +12,14 @@
 .
 ├── CMakeLists.txt          # CMake 构建脚本
 ├── README.md               # 本文件
-├── config/                 # 机器人、电机、状态机与硬件配置
+├── config/                 # 机器人、电机、状态机、硬件配置与 URDF 模型
+│   └── urdf/               # 单一事实来源 URDF（运动学、动力学、限位、传感器外参）
 ├── docs/                   # 架构文档
 ├── include/                # 头文件
 ├── lcm_types/              # LCM 消息定义
 ├── scripts/                # 启动与配置脚本
 ├── src/                    # 源码
-│   ├── core/               # 核心工具（周期任务、滤波、配置、状态机）
+│   ├── core/               # 核心工具（周期任务、滤波、配置、状态机、URDF 运动学/动力学模型）
 │   ├── drivers/            # CAN、电机、IMU、GPIO 急停与 SPI 状态灯驱动
 │   ├── nodes/              # 控制、安全与硬件节点
 │   ├── rl/                 # RL 策略模型抽象
@@ -32,27 +33,83 @@
 
 ## 依赖
 
-- Ubuntu 22.04 on RK3588
-- CMake >= 3.16
-- LCM
-- Eigen3
-- yaml-cpp
-- pthread
-- libgpiod 1.x（急停 GPIO）
-- Linux spidev（WS2812 状态灯）
-- Linux SocketCAN (kernel built-in)
-- ONNX Runtime / RKNN Toolkit2 (for RL inference)
+- Ubuntu 22.04 on RK3588（`aarch64`）
+- `build-essential`、`cmake` (>= 3.16)、`pkg-config`、`git`、`curl`
+- `acl`、`iproute2`、`can-utils`、`gpiod`
+- `Eigen3` (>= 3.3，`libeigen3-dev`)
+- `yaml-cpp` (`libyaml-cpp-dev`)
+- `tinyxml2` (`libtinyxml2-dev`，解析 URDF 扩展 `<rotor>` 标签)
+- `libgpiod` 1.x (`libgpiod-dev`，急停 GPIO)
+- `LCM`（源码构建，依赖 `libglib2.0-dev`）
+- `Pinocchio`（URDF 运动学与动力学；RK3588 `aarch64` 建议纯 C++ 源码构建，依赖 `liburdfdom-dev`、`libboost-*`）
+- Linux SocketCAN / `spidev` / POSIX UART / `pthread`（内核/系统自带）
+- 可选（后续 RL 推理）：ONNX Runtime (`linux-aarch64`) / RKNN Runtime (`librknnrt`)
 
-### 安装依赖（Ubuntu）
+### 安装依赖（RK3588 Ubuntu 22.04 `aarch64`）
+
+#### 1. 安装 `apt` 系统与基础库
 
 ```bash
 sudo apt update
 sudo apt install -y \
-  build-essential cmake pkg-config acl \
-  libeigen3-dev libyaml-cpp-dev libgpiod-dev gpiod
+  build-essential cmake pkg-config git curl \
+  acl iproute2 can-utils \
+  libeigen3-dev libyaml-cpp-dev libtinyxml2-dev \
+  libgpiod-dev gpiod \
+  libglib2.0-dev \
+  liburdfdom-dev liburdfdom-headers-dev libconsole-bridge-dev \
+  libboost-filesystem-dev libboost-serialization-dev libboost-system-dev
+```
 
-# Build and install LCM from source
-# https://github.com/lcm-proj/lcm
+#### 2. 源码构建安装 LCM
+
+```bash
+cd /tmp
+git clone --depth 1 https://github.com/lcm-proj/lcm.git
+cmake -S lcm -B lcm/build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DLCM_ENABLE_PYTHON=OFF \
+  -DLCM_ENABLE_JAVA=OFF \
+  -DLCM_ENABLE_LUA=OFF \
+  -DLCM_ENABLE_GO=OFF \
+  -DLCM_ENABLE_TESTS=OFF
+cmake --build lcm/build -j$(nproc)
+sudo cmake --install lcm/build
+sudo ldconfig
+```
+
+#### 3. 源码构建安装 Pinocchio（纯 C++，`aarch64`）
+
+> `robotpkg` 官方 apt 二进制主要面向 `x86_64`；RK3588（`aarch64`）上关闭 Python 绑定与碰撞检测即可快速完成纯 C++ 构建。
+
+```bash
+cd /tmp
+git clone --recursive --depth 1 --branch v3.4.0 https://github.com/stack-of-tasks/pinocchio.git
+cmake -S pinocchio -B pinocchio/build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr/local \
+  -DBUILD_PYTHON_INTERFACE=OFF \
+  -DBUILD_WITH_COLLISION_SUPPORT=OFF \
+  -DBUILD_WITH_URDF_SUPPORT=ON \
+  -DBUILD_TESTING=OFF \
+  -DBUILD_BENCHMARK=OFF
+cmake --build pinocchio/build -j$(nproc)
+sudo cmake --install pinocchio/build
+sudo ldconfig
+```
+
+#### 4. 可选：RL 推理运行时（实现 `OnnxPolicy` / `RknnPolicy` 时安装）
+
+```bash
+# ONNX Runtime (linux-aarch64)
+cd /tmp
+curl -LO https://github.com/microsoft/onnxruntime/releases/download/v1.19.2/onnxruntime-linux-aarch64-1.19.2.tgz
+tar -xzf onnxruntime-linux-aarch64-1.19.2.tgz
+sudo cp -r onnxruntime-linux-aarch64-1.19.2/include/* /usr/local/include/
+sudo cp -P onnxruntime-linux-aarch64-1.19.2/lib/libonnxruntime.so* /usr/local/lib/
+sudo ldconfig
+
+# RKNN NPU Runtime: 从 Rockchip rknn-toolkit2 (rknpu2/runtime/Linux/librknn_api/aarch64/) 安装 librknnrt.so 与头文件
 ```
 
 ## 构建
@@ -99,7 +156,7 @@ sudo ./scripts/setup_can.sh
 ./build/command_node
 ./build/sensor_node config/robot.yaml
 ./build/rl_policy_node config/states.yaml config/robot.yaml
-./build/motion_control_node
+./build/motion_control_node config/robot.yaml config/motors.yaml
 ./build/motor_driver_node config/motors.yaml
 ./build/safety_monitor_node config/robot.yaml
 ./build/state_light_node config/robot.yaml
@@ -110,18 +167,31 @@ sudo ./scripts/setup_can.sh
 
 ```bash
 ./build/test_lcm
+./build/test_robot_model config/robot.yaml
 ./build/test_estop_button
 ./build/test_state_light
 ./build/test_can can0
 ```
 
-`test_estop_button` 和 `test_state_light` 验证去抖、灯效状态及 WS2812 编码逻辑，不访问硬件。`test_can can0` 需要已配置的实际 CAN 接口。
+`test_robot_model` 离线验证 URDF 解析、足端正运动学、有限差分雅可比、质量矩阵正定性（含 `<rotor>` 折算惯量）、重力补偿、限位检查及 1kHz 实时耗时。`test_estop_button` 和 `test_state_light` 验证去抖、灯效状态及 WS2812 编码逻辑，不访问硬件。`test_can can0` 需要已配置的实际 CAN 接口。
 
 状态灯节点可单独做 SPI 运行检查；收到 `SIGTERM` 后会退出并发送全灭帧：
 
 ```bash
 timeout --preserve-status --signal=SIGTERM 3s ./build/state_light_node config/robot.yaml
 ```
+
+## 机器人运动学与动力学模型（URDF）
+
+- **单一事实来源**：`config/urdf/quad_cerebellum.urdf` 统一定义机体与 4 条腿（`LF`/`RF`/`LH`/`RH` × `HIP`/`THIGH`/`CALF`）的运动学树、连杆质量与惯量、足端接触坐标系（`*_foot`）、IMU 安装外参坐标系（`imu_link`）、关节物理限位（`<limit>`）、关节阻尼/摩擦（`<dynamics>`）以及自定义 `<rotor>` 电机转子折算惯量扩展；
+- **配置职责拆分**：物理位置/速度/力矩限位仅保存在 URDF 中（已从 `config/motors.yaml` 移除以消除重复）；`config/motors.yaml` 仅保留 CAN 总线拓扑与默认 PD 增益；`config/robot.yaml` 通过 `urdf_path`、`model:` 段及 `enable_gravity_comp`（默认 `false`，保证台架测试安全）配置模型加载；
+- **统一封装**：`cerebellum::core::RobotModel`（`include/core/robot_model.hpp`、`src/core/robot_model.cpp`）基于 Pinocchio + `tinyxml2` 实现（Pimpl 隔离第三方头文件），负责按关节名映射到规范 CAN 顺序、`[w,x,y,z]` 与 Pinocchio `[x,y,z,w]` 四元数转换，并预分配工作区以满足 1kHz 零堆分配实时要求；
+- **节点接入**：
+  - `motion_control_node`：按 URDF `<limit>` 限幅目标位置/速度/力矩；当 `enable_gravity_comp: true` 时结合 `IMU` 计算重力补偿前馈力矩；
+  - `safety_monitor_node`：依据 URDF `<limit>` 实时监控关节位置/速度/力矩，任一超限立即触发 **E-Stop**（`level = 2`）；
+  - `sensor_node`：根据 URDF `imu_link → trunk` 外参将原始 IMU 四元数、角速度、加速度变换到机体坐标系；
+  - `rl_policy_node`：基于机体四元数计算真实重力投影 `projected_gravity`，并按 URDF 关节位置限位裁剪输出动作。
+- **上线前必做**：当前 URDF 中的几何尺寸、连杆惯量、`<rotor>` 参数与 `imu_link` 位姿为占位值（标有 `TODO`），在硬件上开启 `enable_gravity_comp: true` 前需替换为实测/CAD 参数。
 
 ## 电机驱动说明
 
@@ -135,7 +205,7 @@ timeout --preserve-status --signal=SIGTERM 3s ./build/state_light_node config/ro
 - `third_party/hipnuc/` 为外部引入的 HiPNUC IMU 解码库与 Linux 串口层（Apache-2.0，SPDX 声明随源文件保留），**原样保留，不得修改**；
 - `src/drivers/hipnuc_imu_driver.cpp` 是适配器，把 `hipnuc_serial_read()` 包装成 `ImuDriver` 接口（仅做字段映射与有效位转换）；
 - `sensor_node` 经 `createImuDriver()` 工厂创建驱动，串口参数（`port`/`baud`）在 `config/robot.yaml` 的 `imu:` 段配置；设备输出 1000Hz，按实际频率发布 `IMU`，`ROBOT_STATE` 聚合为 100Hz；
-- 坐标系保持设备原始轴向输出，依赖安装时 IMU 轴向与机体对齐（设备 COORD 设置影响四元数语义，上板需确认）。
+- `sensor_node` 加载 URDF 后自动应用 `imu_link → trunk` 安装外参变换（默认外参为单位变换，可在 `config/urdf/quad_cerebellum.urdf` 中按实际安装位姿修改；设备 COORD 设置影响四元数语义，上板需确认）。
 
 ## 急停按钮
 
@@ -168,9 +238,10 @@ timeout --preserve-status --signal=SIGTERM 3s ./build/state_light_node config/ro
 
 ## 后续开发提示
 
-1. 在 `src/rl/` 中实现 `OnnxPolicy` / `RknnPolicy`
-2. 在 `src/nodes/rl_policy_node.cpp` 中加载训练好的策略模型
-3. 调整 `config/robot.yaml`、`config/motors.yaml`、`config/states.yaml` 中的机器人参数
+1. 用实测/CAD 参数替换 `config/urdf/quad_cerebellum.urdf` 中标有 `TODO` 的连杆尺寸、惯量、`<rotor>` 参数与 `imu_link` 外参，验证通过后再在 `config/robot.yaml` 开启 `enable_gravity_comp: true`
+2. 在 `src/rl/` 中实现 `OnnxPolicy` / `RknnPolicy`
+3. 在 `src/nodes/rl_policy_node.cpp` 中加载训练好的策略模型
+4. 调整 `config/robot.yaml`、`config/motors.yaml`、`config/states.yaml` 中的机器人参数
 
 ## 状态机
 

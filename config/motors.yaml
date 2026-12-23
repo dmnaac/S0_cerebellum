@@ -1,3 +1,6 @@
+# Hardware motor bus mapping and default PD gains.
+# Physical joint position/velocity/torque limits are defined solely in
+# config/urdf/quad_cerebellum.urdf (single source of truth).
 motors:
   - id: 1
     name: LF_HIP
@@ -5,10 +8,6 @@ motors:
     protocol: robstride
     master_id: 253        # 0xFD
     actuator_type: 3      # RS03, 60 Nm
-    position_min: -1.0
-    position_max: 1.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 2
@@ -17,10 +16,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -3.14
-    position_max: 3.14
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 3
@@ -29,10 +24,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -2.7
-    position_max: -0.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 4
@@ -41,10 +32,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -1.0
-    position_max: 1.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 5
@@ -53,10 +40,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -3.14
-    position_max: 3.14
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 6
@@ -65,10 +48,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -2.7
-    position_max: -0.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 7
@@ -77,10 +56,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -1.0
-    position_max: 1.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 8
@@ -89,10 +64,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -3.14
-    position_max: 3.14
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 9
@@ -101,10 +72,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -2.7
-    position_max: -0.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 10
@@ -113,10 +80,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -1.0
-    position_max: 1.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 11
@@ -125,10 +88,6 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -3.14
-    position_max: 3.14
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0
   - id: 12
@@ -137,9 +96,5 @@ motors:
     protocol: robstride
     master_id: 253
     actuator_type: 3
-    position_min: -2.7
-    position_max: -0.0
-    velocity_max: 20.0
-    torque_max: 60.0
     kp_default: 50.0
     kd_default: 2.0

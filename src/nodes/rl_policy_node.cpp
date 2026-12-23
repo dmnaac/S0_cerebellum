@@ -5,12 +5,15 @@
 #include <quad/user_cmd_t.hpp>
 
 #include "core/robot_config.hpp"
+#include "core/robot_model.hpp"
 #include "core/state_context.hpp"
 #include "core/state_machine.hpp"
 #include "rl/policy_model.hpp"
 #include "utils/config_parser.hpp"
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -28,6 +31,8 @@ struct PolicyContext {
     std::unique_ptr<cerebellum::core::StateMachine> state_machine;
     cerebellum::core::StateData state_data;
     cerebellum::core::RobotConfig robot_config;
+    cerebellum::core::RobotModel model;
+    Eigen::VectorXd action_clamped;
 
     bool state_ready = false;
     bool cmd_ready = false;
@@ -59,9 +64,13 @@ void updateStateData(PolicyContext& ctx) {
     data.joint_velocity = Eigen::Map<const Eigen::VectorXf>(
         ctx.robot_state.joints.velocity, 12);
 
-    // Projected gravity: assume identity rotation for placeholder
-    data.gravity_vector = Eigen::Vector3f(
-        0.0f, 0.0f, -1.0f);
+    // Projected gravity in base frame from trunk-aligned IMU quaternion [w, x, y, z]
+    Eigen::Quaterniond base_quat(ctx.robot_state.imu.quaternion[0],
+                                 ctx.robot_state.imu.quaternion[1],
+                                 ctx.robot_state.imu.quaternion[2],
+                                 ctx.robot_state.imu.quaternion[3]);
+    data.gravity_vector =
+        cerebellum::core::RobotModel::projectedGravity(base_quat).cast<float>();
 
     data.angular_velocity = Eigen::Map<const Eigen::Vector3f>(
         ctx.robot_state.imu.gyro);
@@ -86,8 +95,15 @@ void publishAction(PolicyContext& ctx, const cerebellum::core::StateOutput& outp
     ctx.action.utime = std::chrono::duration_cast<std::chrono::microseconds>(
                            std::chrono::steady_clock::now().time_since_epoch())
                            .count();
-    for (int i = 0; i < 12; ++i) {
-        ctx.action.position_offset[i] = output.action(i);
+    const int n = std::min<int>(12, static_cast<int>(output.action.size()));
+    for (int i = 0; i < n; ++i) {
+        ctx.action_clamped[i] = static_cast<double>(output.action(i));
+    }
+    if (ctx.model.isLoaded()) {
+        ctx.model.clampPosition(ctx.action_clamped);
+    }
+    for (int i = 0; i < n; ++i) {
+        ctx.action.position_offset[i] = static_cast<float>(ctx.action_clamped[i]);
     }
     ctx.lcm.publish("RL_ACTION", &ctx.action);
 }
@@ -132,6 +148,13 @@ int main(int argc, char** argv) {
         std::cerr << "rl_policy_node: failed to load " << robot_config << std::endl;
         return -1;
     }
+
+    if (!ctx.model.loadFromUrdf(ctx.robot_config.model)) {
+        std::cerr << "rl_policy_node: failed to load URDF '"
+                  << ctx.robot_config.model.urdf_path << "'" << std::endl;
+        return -1;
+    }
+    ctx.action_clamped = Eigen::VectorXd::Zero(ctx.model.numActuatedJoints());
 
     ctx.state_machine = std::make_unique<cerebellum::core::StateMachine>(parser.getRoot());
     std::cout << "rl_policy_node: current state = " << ctx.state_machine->getCurrentState() << std::endl;

@@ -1,21 +1,77 @@
 #include "core/robot_config.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <yaml-cpp/yaml.h>
 
 namespace cerebellum {
 namespace core {
 
+namespace {
+
+std::string resolvePathRelativeToConfig(const std::string& config_filepath,
+                                        const std::string& path_value) {
+    if (path_value.empty()) {
+        return path_value;
+    }
+    namespace fs = std::filesystem;
+    fs::path p(path_value);
+    if (p.is_absolute() || fs::exists(p)) {
+        return p.string();
+    }
+    fs::path cfg_dir = fs::path(config_filepath).parent_path();
+    if (!cfg_dir.empty()) {
+        fs::path rel_to_cfg = cfg_dir / p;
+        if (fs::exists(rel_to_cfg)) {
+            return rel_to_cfg.string();
+        }
+        fs::path repo_root = cfg_dir.parent_path();
+        if (!repo_root.empty()) {
+            fs::path rel_to_root = repo_root / p;
+            if (fs::exists(rel_to_root)) {
+                return rel_to_root.string();
+            }
+        }
+    }
+    return path_value;
+}
+
+} // namespace
+
 bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
     try {
         YAML::Node root = YAML::LoadFile(filepath);
 
+        if (root["urdf_path"]) {
+            config.model.urdf_path = resolvePathRelativeToConfig(
+                filepath, root["urdf_path"].as<std::string>());
+        }
+        config.enable_gravity_comp =
+            root["enable_gravity_comp"].as<bool>(config.enable_gravity_comp);
         config.control_frequency = root["control_frequency"].as<double>(1000.0);
         config.policy_frequency = root["policy_frequency"].as<double>(50.0);
         config.max_roll = root["max_roll"].as<double>(0.785);
         config.max_pitch = root["max_pitch"].as<double>(0.785);
         config.comm_timeout_us = root["comm_timeout_us"].as<uint64_t>(50000);
+
+        if (root["model"]) {
+            const auto& model = root["model"];
+            if (model["urdf_path"]) {
+                config.model.urdf_path = resolvePathRelativeToConfig(
+                    filepath, model["urdf_path"].as<std::string>());
+            }
+            config.model.imu_frame =
+                model["imu_frame"].as<std::string>(config.model.imu_frame);
+            if (model["foot_frames"]) {
+                config.model.foot_frames =
+                    model["foot_frames"].as<std::vector<std::string>>();
+            }
+            if (model["joint_names"]) {
+                config.model.joint_names =
+                    model["joint_names"].as<std::vector<std::string>>();
+            }
+        }
 
         if (root["motors"]) {
             config.motors.clear();
@@ -27,12 +83,8 @@ bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
                 mc.protocol = m["protocol"].as<std::string>("robstride");
                 mc.master_id = m["master_id"].as<int>(0xFD);
                 mc.actuator_type = m["actuator_type"].as<int>(3);
-                mc.position_min = m["position_min"].as<double>();
-                mc.position_max = m["position_max"].as<double>();
-                mc.velocity_max = m["velocity_max"].as<double>();
-                mc.torque_max = m["torque_max"].as<double>();
-                mc.kp_default = m["kp_default"].as<double>();
-                mc.kd_default = m["kd_default"].as<double>();
+                mc.kp_default = m["kp_default"].as<double>(50.0);
+                mc.kd_default = m["kd_default"].as<double>(2.0);
                 config.motors.push_back(mc);
             }
             std::sort(config.motors.begin(), config.motors.end(),

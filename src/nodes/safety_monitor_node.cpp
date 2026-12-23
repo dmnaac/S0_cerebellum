@@ -9,11 +9,15 @@
 #include <quad/safety_status_t.hpp>
 
 #include "core/robot_config.hpp"
+#include "core/robot_model.hpp"
 #include "drivers/estop_button.hpp"
 
+#include <Eigen/Core>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <string>
 #include <thread>
 
 // TODO: add joint limits, comm timeout, motor fault handling
@@ -39,17 +43,23 @@ constexpr int32_t POWER_FAULT_CRITICAL_MASK =
 struct SafetyContext {
     lcm::LCM lcm;
     cerebellum::core::RobotConfig config;
+    cerebellum::core::RobotModel model;
     cerebellum::drivers::EstopButton estop_button;
-    quad::imu_t latest_imu;
-    quad::joint_state_t latest_joints;
-    quad::motor_cmd_t latest_motor_cmd;
-    quad::rl_action_t latest_action;
-    quad::power_status_t latest_power;
-    quad::battery_status_t latest_battery;
-    quad::safety_status_t status;
+    quad::imu_t latest_imu{};
+    quad::joint_state_t latest_joints{};
+    quad::motor_cmd_t latest_motor_cmd{};
+    quad::rl_action_t latest_action{};
+    quad::power_status_t latest_power{};
+    quad::battery_status_t latest_battery{};
+    quad::safety_status_t status{};
+
+    Eigen::VectorXd q_curr;
+    Eigen::VectorXd dq_curr;
+    Eigen::VectorXd tau_curr;
 
     uint64_t last_motor_cmd_time = 0;
     uint64_t last_joint_state_time = 0;
+    bool joint_state_received = false;
     uint64_t last_power_status_time = 0;
     bool power_status_received = false;
     uint64_t last_battery_time = 0;
@@ -66,6 +76,7 @@ void jointHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
                   const quad::joint_state_t* msg, SafetyContext* ctx) {
     ctx->latest_joints = *msg;
     ctx->last_joint_state_time = msg->utime;
+    ctx->joint_state_received = true;
 }
 
 void motorCmdHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
@@ -114,11 +125,10 @@ void checkSafety(SafetyContext& ctx) {
     ctx.status.message = "OK";
 
     // Communication timeout check
-    if (now_us - ctx.last_motor_cmd_time > 50000 || now_us - ctx.last_joint_state_time > 50000) {
+    if (now_us - ctx.last_motor_cmd_time > ctx.config.comm_timeout_us ||
+        now_us - ctx.last_joint_state_time > ctx.config.comm_timeout_us) {
         ctx.status.comm_timeout = true;
-        ctx.status.level = 2;
-        ctx.status.message = "Communication timeout";
-        ctx.status.e_stop = true;
+        raiseLevel(ctx, 2, "Communication timeout");
     }
 
     // Attitude check (placeholder quaternion to roll/pitch)
@@ -129,13 +139,33 @@ void checkSafety(SafetyContext& ctx) {
     //     ctx.status.e_stop = true;
     // }
 
-    // Motor fault check
-    for (int i = 0; i < 12; ++i) {
+    // Motor fault and URDF joint limit checks (limit violation triggers E-Stop)
+    const int n = std::min(12, ctx.model.numActuatedJoints());
+    for (int i = 0; i < n; ++i) {
         if (ctx.latest_joints.error[i] != 0) {
-            ctx.status.level = 2;
-            ctx.status.message = "Motor fault detected";
-            ctx.status.e_stop = true;
+            raiseLevel(ctx, 2, "Motor fault detected");
             break;
+        }
+    }
+    if (ctx.joint_state_received && ctx.model.isLoaded()) {
+        for (int i = 0; i < n; ++i) {
+            ctx.q_curr[i] = static_cast<double>(ctx.latest_joints.position[i]);
+            ctx.dq_curr[i] = static_cast<double>(ctx.latest_joints.velocity[i]);
+            ctx.tau_curr[i] = static_cast<double>(ctx.latest_joints.torque[i]);
+        }
+        int bad_idx = ctx.model.checkPositionLimits(ctx.q_curr);
+        if (bad_idx >= 0) {
+            std::string msg = "Joint position limit exceeded: " +
+                              ctx.model.jointNames()[bad_idx];
+            raiseLevel(ctx, 2, msg.c_str());
+        } else if ((bad_idx = ctx.model.checkVelocityLimits(ctx.dq_curr)) >= 0) {
+            std::string msg = "Joint velocity limit exceeded: " +
+                              ctx.model.jointNames()[bad_idx];
+            raiseLevel(ctx, 2, msg.c_str());
+        } else if ((bad_idx = ctx.model.checkTorqueLimits(ctx.tau_curr)) >= 0) {
+            std::string msg = "Joint torque limit exceeded: " +
+                              ctx.model.jointNames()[bad_idx];
+            raiseLevel(ctx, 2, msg.c_str());
         }
     }
 
@@ -221,6 +251,16 @@ int main(int argc, char** argv) {
         std::cerr << "safety_monitor_node: failed to load " << config_file << std::endl;
         return -1;
     }
+
+    if (!ctx.model.loadFromUrdf(ctx.config.model)) {
+        std::cerr << "safety_monitor_node: failed to load URDF '"
+                  << ctx.config.model.urdf_path << "'" << std::endl;
+        return -1;
+    }
+    const int n = ctx.model.numActuatedJoints();
+    ctx.q_curr = Eigen::VectorXd::Zero(n);
+    ctx.dq_curr = Eigen::VectorXd::Zero(n);
+    ctx.tau_curr = Eigen::VectorXd::Zero(n);
 
     ctx.estop_enabled = ctx.config.estop.enabled;
     if (ctx.estop_enabled && !ctx.estop_button.init(ctx.config.estop)) {

@@ -1,0 +1,333 @@
+<?xml version="1.0"?>
+<!--
+  Single-source-of-truth URDF for quad_cerebellum (kinematics + rigid-body dynamics).
+  NOTE: Link geometry, masses, COMs, inertia tensors, rotor inertias, and imu_link
+  mounting pose below are placeholder values.
+  TODO: Replace placeholder values with verified CAD / system-identification parameters
+  before enabling gravity compensation (enable_gravity_comp: true) on hardware.
+  Joint limits (<limit>) match the RS03 actuator bounds and are authoritative across
+  motion_control_node, safety_monitor_node, and rl_policy_node.
+-->
+<robot name="quad_cerebellum">
+
+  <!-- ==================== Base / Trunk ==================== -->
+  <link name="trunk">
+    <inertial>
+      <!-- TODO: replace with CAD trunk COM, mass, and inertia tensor -->
+      <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+      <mass value="12.0"/>
+      <inertia ixx="0.08" ixy="0.0" ixz="0.0"
+               iyy="0.28" iyz="0.0"
+               izz="0.30"/>
+    </inertial>
+    <collision name="trunk_box">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.50 0.22 0.14"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- Fixed IMU sensor mounting frame -->
+  <joint name="imu_joint" type="fixed">
+    <parent link="trunk"/>
+    <child link="imu_link"/>
+    <!-- TODO: set physical IMU mounting offset and orientation relative to trunk -->
+    <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+  </joint>
+  <link name="imu_link"/>
+
+  <!-- ==================== Left Front (LF) Leg ==================== -->
+  <joint name="LF_HIP" type="revolute">
+    <parent link="trunk"/>
+    <child link="LF_hip_link"/>
+    <!-- TODO: replace with CAD hip mounting offset -->
+    <origin xyz="0.22 0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.0" upper="1.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <!-- Custom extension: geared rotor inertia for reflected armature (N^2 * I_r) -->
+    <!-- TODO: replace with RS03 gear_ratio and rotor inertia -->
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="1.0e-4" iyy="5.0e-5" izz="5.0e-5"/>
+  </joint>
+
+  <link name="LF_hip_link">
+    <inertial>
+      <!-- TODO: replace with CAD hip link inertia -->
+      <origin xyz="0.0 0.04 0.0" rpy="0 0 0"/>
+      <mass value="0.80"/>
+      <inertia ixx="0.0008" ixy="0.0" ixz="0.0"
+               iyy="0.0012" iyz="0.0"
+               izz="0.0010"/>
+    </inertial>
+  </link>
+
+  <joint name="LF_THIGH" type="revolute">
+    <parent link="LF_hip_link"/>
+    <child link="LF_thigh_link"/>
+    <!-- TODO: replace with CAD hip-to-thigh offset -->
+    <origin xyz="0.0 0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-3.14" upper="3.14" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="LF_thigh_link">
+    <inertial>
+      <!-- TODO: replace with CAD thigh link inertia -->
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="1.20"/>
+      <inertia ixx="0.0080" ixy="0.0" ixz="0.0"
+               iyy="0.0080" iyz="0.0"
+               izz="0.0012"/>
+    </inertial>
+  </link>
+
+  <joint name="LF_CALF" type="revolute">
+    <parent link="LF_thigh_link"/>
+    <child link="LF_calf_link"/>
+    <!-- TODO: replace with CAD thigh length -->
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.7" upper="0.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="LF_calf_link">
+    <inertial>
+      <!-- TODO: replace with CAD calf link inertia -->
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="0.40"/>
+      <inertia ixx="0.0025" ixy="0.0" ixz="0.0"
+               iyy="0.0025" iyz="0.0"
+               izz="0.0003"/>
+    </inertial>
+  </link>
+
+  <joint name="LF_foot_fixed" type="fixed">
+    <parent link="LF_calf_link"/>
+    <child link="LF_foot"/>
+    <!-- TODO: replace with CAD calf length -->
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+  </joint>
+  <link name="LF_foot"/>
+
+  <!-- ==================== Right Front (RF) Leg ==================== -->
+  <joint name="RF_HIP" type="revolute">
+    <parent link="trunk"/>
+    <child link="RF_hip_link"/>
+    <origin xyz="0.22 -0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.0" upper="1.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="1.0e-4" iyy="5.0e-5" izz="5.0e-5"/>
+  </joint>
+
+  <link name="RF_hip_link">
+    <inertial>
+      <origin xyz="0.0 -0.04 0.0" rpy="0 0 0"/>
+      <mass value="0.80"/>
+      <inertia ixx="0.0008" ixy="0.0" ixz="0.0"
+               iyy="0.0012" iyz="0.0"
+               izz="0.0010"/>
+    </inertial>
+  </link>
+
+  <joint name="RF_THIGH" type="revolute">
+    <parent link="RF_hip_link"/>
+    <child link="RF_thigh_link"/>
+    <origin xyz="0.0 -0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-3.14" upper="3.14" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="RF_thigh_link">
+    <inertial>
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="1.20"/>
+      <inertia ixx="0.0080" ixy="0.0" ixz="0.0"
+               iyy="0.0080" iyz="0.0"
+               izz="0.0012"/>
+    </inertial>
+  </link>
+
+  <joint name="RF_CALF" type="revolute">
+    <parent link="RF_thigh_link"/>
+    <child link="RF_calf_link"/>
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.7" upper="0.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="RF_calf_link">
+    <inertial>
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="0.40"/>
+      <inertia ixx="0.0025" ixy="0.0" ixz="0.0"
+               iyy="0.0025" iyz="0.0"
+               izz="0.0003"/>
+    </inertial>
+  </link>
+
+  <joint name="RF_foot_fixed" type="fixed">
+    <parent link="RF_calf_link"/>
+    <child link="RF_foot"/>
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+  </joint>
+  <link name="RF_foot"/>
+
+  <!-- ==================== Left Hind (LH) Leg ==================== -->
+  <joint name="LH_HIP" type="revolute">
+    <parent link="trunk"/>
+    <child link="LH_hip_link"/>
+    <origin xyz="-0.22 0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.0" upper="1.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="1.0e-4" iyy="5.0e-5" izz="5.0e-5"/>
+  </joint>
+
+  <link name="LH_hip_link">
+    <inertial>
+      <origin xyz="0.0 0.04 0.0" rpy="0 0 0"/>
+      <mass value="0.80"/>
+      <inertia ixx="0.0008" ixy="0.0" ixz="0.0"
+               iyy="0.0012" iyz="0.0"
+               izz="0.0010"/>
+    </inertial>
+  </link>
+
+  <joint name="LH_THIGH" type="revolute">
+    <parent link="LH_hip_link"/>
+    <child link="LH_thigh_link"/>
+    <origin xyz="0.0 0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-3.14" upper="3.14" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="LH_thigh_link">
+    <inertial>
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="1.20"/>
+      <inertia ixx="0.0080" ixy="0.0" ixz="0.0"
+               iyy="0.0080" iyz="0.0"
+               izz="0.0012"/>
+    </inertial>
+  </link>
+
+  <joint name="LH_CALF" type="revolute">
+    <parent link="LH_thigh_link"/>
+    <child link="LH_calf_link"/>
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.7" upper="0.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="LH_calf_link">
+    <inertial>
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="0.40"/>
+      <inertia ixx="0.0025" ixy="0.0" ixz="0.0"
+               iyy="0.0025" iyz="0.0"
+               izz="0.0003"/>
+    </inertial>
+  </link>
+
+  <joint name="LH_foot_fixed" type="fixed">
+    <parent link="LH_calf_link"/>
+    <child link="LH_foot"/>
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+  </joint>
+  <link name="LH_foot"/>
+
+  <!-- ==================== Right Hind (RH) Leg ==================== -->
+  <joint name="RH_HIP" type="revolute">
+    <parent link="trunk"/>
+    <child link="RH_hip_link"/>
+    <origin xyz="-0.22 -0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.0" upper="1.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="1.0e-4" iyy="5.0e-5" izz="5.0e-5"/>
+  </joint>
+
+  <link name="RH_hip_link">
+    <inertial>
+      <origin xyz="0.0 -0.04 0.0" rpy="0 0 0"/>
+      <mass value="0.80"/>
+      <inertia ixx="0.0008" ixy="0.0" ixz="0.0"
+               iyy="0.0012" iyz="0.0"
+               izz="0.0010"/>
+    </inertial>
+  </link>
+
+  <joint name="RH_THIGH" type="revolute">
+    <parent link="RH_hip_link"/>
+    <child link="RH_thigh_link"/>
+    <origin xyz="0.0 -0.08 0.0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-3.14" upper="3.14" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="RH_thigh_link">
+    <inertial>
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="1.20"/>
+      <inertia ixx="0.0080" ixy="0.0" ixz="0.0"
+               iyy="0.0080" iyz="0.0"
+               izz="0.0012"/>
+    </inertial>
+  </link>
+
+  <joint name="RH_CALF" type="revolute">
+    <parent link="RH_thigh_link"/>
+    <child link="RH_calf_link"/>
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.7" upper="0.0" effort="60.0" velocity="20.0"/>
+    <dynamics damping="0.01" friction="0.1"/>
+    <rotor gear_ratio="9.0" mass="0.10" origin_xyz="0 0 0"
+           ixx="5.0e-5" iyy="1.0e-4" izz="5.0e-5"/>
+  </joint>
+
+  <link name="RH_calf_link">
+    <inertial>
+      <origin xyz="0.0 0.0 -0.12" rpy="0 0 0"/>
+      <mass value="0.40"/>
+      <inertia ixx="0.0025" ixy="0.0" ixz="0.0"
+               iyy="0.0025" iyz="0.0"
+               izz="0.0003"/>
+    </inertial>
+  </link>
+
+  <joint name="RH_foot_fixed" type="fixed">
+    <parent link="RH_calf_link"/>
+    <child link="RH_foot"/>
+    <origin xyz="0.0 0.0 -0.25" rpy="0 0 0"/>
+  </joint>
+  <link name="RH_foot"/>
+
+</robot>
