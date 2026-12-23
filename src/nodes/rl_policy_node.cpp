@@ -164,8 +164,8 @@ int main(int argc, char** argv) {
     // policy->load("models/default_policy.onnx");
     // ctx.state_machine->registerPolicy("default", std::move(policy));
 
-    ctx.lcm.subscribe("ROBOT_STATE", &robotStateHandler, &ctx);
-    ctx.lcm.subscribe("USER_CMD", &userCmdHandler, &ctx);
+    ctx.lcm.subscribeFunction("ROBOT_STATE", &robotStateHandler, &ctx);
+    ctx.lcm.subscribeFunction("USER_CMD", &userCmdHandler, &ctx);
 
     std::cout << "rl_policy_node started" << std::endl;
 

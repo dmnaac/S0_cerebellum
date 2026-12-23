@@ -1,0 +1,43 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/cerebellum_core.dir/src/core/gait_state.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/gait_state.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/core/lowpass_filter.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/lowpass_filter.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/core/periodic_task.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/periodic_task.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/core/robot_config.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/robot_config.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/core/robot_model.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/robot_model.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/core/state.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/state.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/core/state_machine.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/state_machine.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/core/static_state.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/core/static_state.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/can_bus.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/can_bus.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/hipnuc_imu_driver.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/hipnuc_imu_driver.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/imu_driver.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/imu_driver.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/joint_motor.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/joint_motor.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/power_board.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/power_board.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/robstride_motor_adapter.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/drivers/robstride_motor_adapter.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/rl/policy_model.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/rl/policy_model.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/utils/config_parser.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/utils/config_parser.cpp.o.d"
+  "CMakeFiles/cerebellum_core.dir/src/utils/logger.cpp.o"
+  "CMakeFiles/cerebellum_core.dir/src/utils/logger.cpp.o.d"
+  "libcerebellum_core.a"
+  "libcerebellum_core.pdb"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang CXX)
+  include(CMakeFiles/cerebellum_core.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

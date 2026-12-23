@@ -39,12 +39,12 @@ uint8_t commTypeOf(const CanFrame& frame) {
 } // namespace
 
 PowerBoard::PowerBoard(std::string can_iface, uint8_t power_id)
-    : iface_(std::move(can_iface)), power_id_(power_id) {}
+    : bus_(can_iface), iface_(std::move(can_iface)), power_id_(power_id) {}
 
 PowerBoard::~PowerBoard() = default;
 
 bool PowerBoard::open() {
-    return bus_.open(iface_);
+    return bus_.open();
 }
 
 bool PowerBoard::sendFrame(uint8_t comm_type, const uint8_t* data) {

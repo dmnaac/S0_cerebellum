@@ -217,7 +217,7 @@ int main(int argc, char** argv) {
               << " VMBUS=" << ctx.desired_vmbus << " 24V=" << ctx.desired_v24 << ")"
               << std::endl;
 
-    ctx.lcm.subscribe("POWER_CMD", &powerCmdHandler, &ctx);
+    ctx.lcm.subscribeFunction("POWER_CMD", &powerCmdHandler, &ctx);
 
     std::cout << "power_board_node started (mode=" << ctx.cfg.mode << ")" << std::endl;
 

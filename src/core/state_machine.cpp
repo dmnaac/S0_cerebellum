@@ -1,4 +1,5 @@
 #include "core/state_machine.hpp"
+#include "core/gait_state.hpp"
 
 #include <algorithm>
 #include <iostream>

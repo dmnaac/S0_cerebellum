@@ -1,0 +1,2 @@
+/usr/bin/ar qc librobstride_driver.a CMakeFiles/robstride_driver.dir/third_party/robstride/src/motor_cfg.cpp.o
+/usr/bin/ranlib librobstride_driver.a

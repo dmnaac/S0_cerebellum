@@ -159,8 +159,8 @@ int main(int argc, char** argv) {
         return -1;
     }
 
-    ctx.lcm.subscribe("JOINT_STATE", &jointHandler, &ctx);
-    ctx.lcm.subscribe("USER_CMD", &cmdHandler, &ctx);
+    ctx.lcm.subscribeFunction("JOINT_STATE", &jointHandler, &ctx);
+    ctx.lcm.subscribeFunction("USER_CMD", &cmdHandler, &ctx);
 
     std::cout << "sensor_node started" << std::endl;
 

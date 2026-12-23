@@ -26,12 +26,12 @@ struct ImuData {
     uint16_t main_status;  // device status bits (vendor specific)
 };
 
-#define IMU_VALID_QUAT (uint64_t(1) << 0)
-#define IMU_VALID_GYRO (uint64_t(1) << 1)
-#define IMU_VALID_ACCEL (uint64_t(1) << 2)
-#define IMU_VALID_RPY (uint64_t(1) << 3)
-#define IMU_VALID_TEMPERATURE (uint64_t(1) << 4)
-#define IMU_VALID_STATUS (uint64_t(1) << 5)
+inline constexpr uint64_t IMU_VALID_QUAT = uint64_t(1) << 0;
+inline constexpr uint64_t IMU_VALID_GYRO = uint64_t(1) << 1;
+inline constexpr uint64_t IMU_VALID_ACCEL = uint64_t(1) << 2;
+inline constexpr uint64_t IMU_VALID_RPY = uint64_t(1) << 3;
+inline constexpr uint64_t IMU_VALID_TEMPERATURE = uint64_t(1) << 4;
+inline constexpr uint64_t IMU_VALID_STATUS = uint64_t(1) << 5;
 
 // Hardware-independent IMU interface. sensor_node only talks to this
 // interface, so swapping IMU vendors only requires a new adapter plus a

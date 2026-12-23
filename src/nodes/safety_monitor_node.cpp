@@ -268,12 +268,12 @@ int main(int argc, char** argv) {
         return -1;
     }
 
-    ctx.lcm.subscribe("IMU", &imuHandler, &ctx);
-    ctx.lcm.subscribe("JOINT_STATE", &jointHandler, &ctx);
-    ctx.lcm.subscribe("MOTOR_CMD", &motorCmdHandler, &ctx);
-    ctx.lcm.subscribe("RL_ACTION", &actionHandler, &ctx);
-    ctx.lcm.subscribe("POWER_STATUS", &powerStatusHandler, &ctx);
-    ctx.lcm.subscribe("BATTERY_STATUS", &batteryStatusHandler, &ctx);
+    ctx.lcm.subscribeFunction("IMU", &imuHandler, &ctx);
+    ctx.lcm.subscribeFunction("JOINT_STATE", &jointHandler, &ctx);
+    ctx.lcm.subscribeFunction("MOTOR_CMD", &motorCmdHandler, &ctx);
+    ctx.lcm.subscribeFunction("RL_ACTION", &actionHandler, &ctx);
+    ctx.lcm.subscribeFunction("POWER_STATUS", &powerStatusHandler, &ctx);
+    ctx.lcm.subscribeFunction("BATTERY_STATUS", &batteryStatusHandler, &ctx);
 
     std::cout << "safety_monitor_node started" << std::endl;
 

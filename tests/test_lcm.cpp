@@ -23,7 +23,7 @@ int main(int argc, char** argv) {
         return -1;
     }
 
-    lcm.subscribe("USER_CMD", &handler);
+    lcm.subscribe<quad::user_cmd_t>("USER_CMD", &handler);
 
     quad::user_cmd_t cmd;
     cmd.utime = std::chrono::duration_cast<std::chrono::microseconds>(

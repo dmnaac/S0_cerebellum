@@ -22,7 +22,7 @@ YAML::Node ConfigParser::getRoot() const {
 }
 
 bool ConfigParser::has(const std::string& key) const {
-    return root_[key];
+    return root_[key].IsDefined();
 }
 
 } // namespace utils

@@ -10,7 +10,7 @@ option(BUILD_TESTS "Build tests" ON)
 
 # Find dependencies
 find_package(Threads REQUIRED)
-find_package(LCM REQUIRED)
+find_package(lcm 1.5.3 REQUIRED CONFIG PATHS /usr/local/lib/lcm/cmake NO_DEFAULT_PATH)
 include(${LCM_USE_FILE})
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(yaml-cpp REQUIRED)

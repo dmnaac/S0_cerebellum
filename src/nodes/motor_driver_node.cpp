@@ -24,7 +24,7 @@ void onSignal(int) {
 
 struct MotorDriverContext {
     lcm::LCM lcm;
-    core::RobotConfig config;
+    cerebellum::core::RobotConfig config;
     std::vector<std::unique_ptr<cerebellum::drivers::JointMotor>> motors;
     quad::motor_cmd_t latest_cmd{};
     quad::joint_state_t joint_state{};
@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
         m->enable();
     }
 
-    ctx.lcm.subscribe("MOTOR_CMD", &motorCmdHandler, &ctx);
+    ctx.lcm.subscribeFunction("MOTOR_CMD", &motorCmdHandler, &ctx);
     std::cout << "motor_driver_node started" << std::endl;
 
     while (!g_stop) {

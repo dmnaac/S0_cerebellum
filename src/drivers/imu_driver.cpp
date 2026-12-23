@@ -1,5 +1,6 @@
 #include "drivers/imu_driver.hpp"
 #include "drivers/hipnuc_imu_driver.hpp"
+#include "core/robot_config.hpp"
 
 namespace cerebellum {
 namespace drivers {
