@@ -1,0 +1,155 @@
+# Hardware motor bus mapping and default PD gains for 16-DOF wheeled-legged robot.
+# Physical joint position/velocity/torque limits are defined solely in
+# config/urdf/wheeled_quad_cerebellum.urdf (single source of truth).
+motors:
+  # Left Front (can0)
+  - id: 1
+    name: LF_HIP
+    can_iface: can0
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 2
+    name: LF_THIGH
+    can_iface: can0
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 3
+    name: LF_CALF
+    can_iface: can0
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 4
+    name: LF_WHEEL
+    can_iface: can0
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: velocity
+    kp_default: 0.0
+    kd_default: 1.5
+
+  # Right Front (can1)
+  - id: 5
+    name: RF_HIP
+    can_iface: can1
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 6
+    name: RF_THIGH
+    can_iface: can1
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 7
+    name: RF_CALF
+    can_iface: can1
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 8
+    name: RF_WHEEL
+    can_iface: can1
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: velocity
+    kp_default: 0.0
+    kd_default: 1.5
+
+  # Left Hind (can2)
+  - id: 9
+    name: LH_HIP
+    can_iface: can2
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 10
+    name: LH_THIGH
+    can_iface: can2
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 11
+    name: LH_CALF
+    can_iface: can2
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 12
+    name: LH_WHEEL
+    can_iface: can2
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: velocity
+    kp_default: 0.0
+    kd_default: 1.5
+
+  # Right Hind (can3)
+  - id: 13
+    name: RH_HIP
+    can_iface: can3
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 14
+    name: RH_THIGH
+    can_iface: can3
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 15
+    name: RH_CALF
+    can_iface: can3
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: position
+    kp_default: 50.0
+    kd_default: 2.0
+  - id: 16
+    name: RH_WHEEL
+    can_iface: can3
+    protocol: robstride
+    master_id: 253
+    actuator_type: 3
+    control_mode: velocity
+    kp_default: 0.0
+    kd_default: 1.5

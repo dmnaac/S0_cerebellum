@@ -144,8 +144,11 @@ sudo ./scripts/setup_can.sh
 
 ### 3. 启动所有节点
 
+默认以四足模式（12-DOF）启动；传入 `wheeled` 可切换为轮足模式（16-DOF）：
+
 ```bash
-./scripts/launch.sh
+./scripts/launch.sh            # 四足（config/robot.yaml + motors.yaml + states.yaml）
+./scripts/launch.sh wheeled    # 轮足（config/robot_wheeled.yaml + motors_wheeled.yaml + states_wheeled.yaml）
 ```
 
 或单独启动：
@@ -181,17 +184,26 @@ sudo ./scripts/setup_can.sh
 timeout --preserve-status --signal=SIGTERM 3s ./build/state_light_node config/robot.yaml
 ```
 
-## 机器人运动学与动力学模型（URDF）
+## 机器人运动学与动力学模型（URDF，支持四足与轮足）
 
-- **单一事实来源**：`config/urdf/quad_cerebellum.urdf` 统一定义机体与 4 条腿（`LF`/`RF`/`LH`/`RH` × `HIP`/`THIGH`/`CALF`）的运动学树、连杆质量与惯量、足端接触坐标系（`*_foot`）、IMU 安装外参坐标系（`imu_link`）、关节物理限位（`<limit>`）、关节阻尼/摩擦（`<dynamics>`）以及自定义 `<rotor>` 电机转子折算惯量扩展；
-- **配置职责拆分**：物理位置/速度/力矩限位仅保存在 URDF 中（已从 `config/motors.yaml` 移除以消除重复）；`config/motors.yaml` 仅保留 CAN 总线拓扑与默认 PD 增益；`config/robot.yaml` 通过 `urdf_path`、`model:` 段及 `enable_gravity_comp`（默认 `false`，保证台架测试安全）配置模型加载；
-- **统一封装**：`cerebellum::core::RobotModel`（`include/core/robot_model.hpp`、`src/core/robot_model.cpp`）基于 Pinocchio + `tinyxml2` 实现（Pimpl 隔离第三方头文件），负责按关节名映射到规范 CAN 顺序、`[w,x,y,z]` 与 Pinocchio `[x,y,z,w]` 四元数转换，并预分配工作区以满足 1kHz 零堆分配实时要求；
-- **节点接入**：
-  - `motion_control_node`：按 URDF `<limit>` 限幅目标位置/速度/力矩；当 `enable_gravity_comp: true` 时结合 `IMU` 计算重力补偿前馈力矩；
-  - `safety_monitor_node`：依据 URDF `<limit>` 实时监控关节位置/速度/力矩，任一超限立即触发 **E-Stop**（`level = 2`）；
-  - `sensor_node`：根据 URDF `imu_link → trunk` 外参将原始 IMU 四元数、角速度、加速度变换到机体坐标系；
-  - `rl_policy_node`：基于机体四元数计算真实重力投影 `projected_gravity`，并按 URDF 关节位置限位裁剪输出动作。
-- **上线前必做**：当前 URDF 中的几何尺寸、连杆惯量、`<rotor>` 参数与 `imu_link` 位姿为占位值（标有 `TODO`），在硬件上开启 `enable_gravity_comp: true` 前需替换为实测/CAD 参数。
+- **形态选择（四足 / 轮足）**：
+  - 支持两种指定方式，并自动做一致性校验（配置与 URDF 拓扑冲突时启动即报错）：
+    1. **URDF 指定 / 自动识别**：在 `<robot name="..." type="quadruped|wheeled_legged">` 指定形态，或由 `RobotModel` 根据是否存在 `type="continuous"` 轮关节自动识别；
+    2. **配置参数指定**：在 `config/robot.yaml`（或 `config/robot_wheeled.yaml`）中设置 `robot_type: auto | quadruped | wheeled_legged`；
+  - 预置两套配置与 URDF：
+    - 四足（12-DOF）：`config/urdf/quad_cerebellum.urdf` + `config/robot.yaml` + `config/motors.yaml` + `config/states.yaml`；
+    - 轮足（16-DOF，12 腿关节 + 4 连续轮关节）：`config/urdf/wheeled_quad_cerebellum.urdf` + `config/robot_wheeled.yaml` + `config/motors_wheeled.yaml` + `config/states_wheeled.yaml`；
+- **单一事实来源**：URDF 统一定义机体、连杆运动学与惯量、足端接触坐标系（`*_foot`）、IMU 安装外参（`imu_link`）、轮径（轮子连杆 `<collision><cylinder radius="..."/>` 或 `<wheel radius="..."/>`）、关节物理限位（`<limit>`）、阻尼/摩擦（`<dynamics>`）及自定义 `<rotor>` 转子折算惯量；
+- **配置职责拆分**：物理位置/速度/力矩限位仅保存在 URDF 中（已从 `config/motors.yaml` 移除以消除重复）；`config/motors*.yaml` 仅保留 CAN 总线拓扑、电机方向/零偏（`direction`/`zero_offset`）、默认控制模式（`position`/`velocity`/`torque`）与默认 PD 增益；
+- **统一封装与可变自由度**：
+  - `cerebellum::core::RobotModel`（`include/core/robot_model.hpp`、`src/core/robot_model.cpp`）基于 Pinocchio + `tinyxml2` 实现，原生支持 `revolute`（`nq=1`）和 `continuous` 轮关节（`nq=2, [cos(q), sin(q)]`），轮关节自动跳过位置限位而保留速度/力矩限位；
+  - LCM 消息（`joint_state_t`、`motor_cmd_t`、`rl_action_t`、`robot_state_t`）采用可变长数组 `num_joints` 并携带每关节 `control_mode`/`kp`/`kd`/`velocity`/`torque`，同一套编译产物无需重编译即可运行四足与轮足；
+- **节点与状态机接入**：
+  - `StaticState`：腿部保持位置 PD，轮足模式下轮关节自动切为速度制动（`kp=0, dq=0`）；
+  - `WheelDriveState`（`type: wheel_drive`，如 `roll`）：腿部保持姿态，四轮按差速运动学 $\omega_i = (v_x - y_i \dot{\psi}) / r_i$ 速度闭环驱动；
+  - `GaitState`：动态适配 $N$ 自由度观测（轮关节角度置零防相位漂移），腿部输出位置偏移、轮部输出目标角速度；
+  - `motion_control_node` / `motor_driver_node` / `safety_monitor_node` / `sensor_node` / `rl_policy_node`：全部按 `num_joints` 动态运行，强制执行 URDF 限位与轮关节速度模式语义；
+- **上线前必做**：当前两份 URDF 中的几何尺寸、连杆惯量、轮径、`<rotor>` 参数与 `imu_link` 位姿为占位值（标有 `TODO`），在硬件上开启 `enable_gravity_comp: true` 前需替换为实测/CAD 参数。
 
 ## 电机驱动说明
 

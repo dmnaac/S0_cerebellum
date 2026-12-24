@@ -1,6 +1,7 @@
 #include "core/state.hpp"
 #include "core/gait_state.hpp"
 #include "core/static_state.hpp"
+#include "core/wheel_drive_state.hpp"
 
 namespace cerebellum {
 namespace core {
@@ -31,6 +32,8 @@ std::unique_ptr<State> State::createFromConfig(const YAML::Node& config) {
         return StaticState::createFromConfig(config);
     } else if (type == "gait") {
         return GaitState::createFromConfig(config);
+    } else if (type == "wheel_drive") {
+        return WheelDriveState::createFromConfig(config);
     }
     return nullptr;
 }

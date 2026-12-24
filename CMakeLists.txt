@@ -91,6 +91,7 @@ set(CORE_SOURCES
     src/core/state_machine.cpp
     src/core/static_state.cpp
     src/core/gait_state.cpp
+    src/core/wheel_drive_state.cpp
 )
 
 set(DRIVER_SOURCES

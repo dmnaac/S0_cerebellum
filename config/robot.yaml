@@ -1,4 +1,5 @@
 robot_name: quad_cerebellum
+robot_type: auto             # auto | quadruped | wheeled_legged (auto detects from URDF)
 urdf_path: config/urdf/quad_cerebellum.urdf
 enable_gravity_comp: false   # Bench safety default; enable once URDF inertias are verified
 control_frequency: 1000.0

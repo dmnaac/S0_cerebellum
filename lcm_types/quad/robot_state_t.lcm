@@ -4,6 +4,7 @@ struct robot_state_t {
     int64_t utime;
     imu_t imu;
     joint_state_t joints;
-    float previous_action[12];
+    int32_t num_joints;
+    float previous_action[num_joints];
     user_cmd_t cmd;
 }

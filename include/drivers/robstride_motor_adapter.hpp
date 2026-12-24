@@ -26,6 +26,8 @@ private:
 
     std::unique_ptr<RobStrideMotor> motor_;
     JointState last_state_{};
+    double direction_ = 1.0;
+    double zero_offset_ = 0.0;
 };
 
 } // namespace drivers

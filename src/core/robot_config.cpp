@@ -1,6 +1,7 @@
 #include "core/robot_config.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <iostream>
 #include <yaml-cpp/yaml.h>
@@ -9,6 +10,23 @@ namespace cerebellum {
 namespace core {
 
 namespace {
+
+std::string toLowerCopy(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+JointControlMode parseControlMode(const std::string& mode_str) {
+    const std::string m = toLowerCopy(mode_str);
+    if (m == "velocity" || m == "vel" || m == "wheel") {
+        return JointControlMode::VELOCITY;
+    }
+    if (m == "torque" || m == "tau") {
+        return JointControlMode::TORQUE;
+    }
+    return JointControlMode::POSITION_PD;
+}
 
 std::string resolvePathRelativeToConfig(const std::string& config_filepath,
                                         const std::string& path_value) {
@@ -39,10 +57,33 @@ std::string resolvePathRelativeToConfig(const std::string& config_filepath,
 
 } // namespace
 
+RobotType parseRobotType(const std::string& type_str) {
+    const std::string s = toLowerCopy(type_str);
+    if (s == "quadruped" || s == "quad" || s == "legged") {
+        return RobotType::QUADRUPED;
+    }
+    if (s == "wheeled_legged" || s == "wheeled-legged" || s == "wheeled" || s == "wheel_legged") {
+        return RobotType::WHEELED_LEGGED;
+    }
+    return RobotType::AUTO;
+}
+
+std::string robotTypeToString(RobotType type) {
+    switch (type) {
+        case RobotType::QUADRUPED: return "quadruped";
+        case RobotType::WHEELED_LEGGED: return "wheeled_legged";
+        case RobotType::AUTO:
+        default: return "auto";
+    }
+}
+
 bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
     try {
         YAML::Node root = YAML::LoadFile(filepath);
 
+        if (root["robot_type"]) {
+            config.model.robot_type = parseRobotType(root["robot_type"].as<std::string>());
+        }
         if (root["urdf_path"]) {
             config.model.urdf_path = resolvePathRelativeToConfig(
                 filepath, root["urdf_path"].as<std::string>());
@@ -57,6 +98,9 @@ bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
 
         if (root["model"]) {
             const auto& model = root["model"];
+            if (model["robot_type"]) {
+                config.model.robot_type = parseRobotType(model["robot_type"].as<std::string>());
+            }
             if (model["urdf_path"]) {
                 config.model.urdf_path = resolvePathRelativeToConfig(
                     filepath, model["urdf_path"].as<std::string>());
@@ -71,6 +115,10 @@ bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
                 config.model.joint_names =
                     model["joint_names"].as<std::vector<std::string>>();
             }
+            config.model.wheel_radius =
+                model["wheel_radius"].as<double>(config.model.wheel_radius);
+            config.model.track_width =
+                model["track_width"].as<double>(config.model.track_width);
         }
 
         if (root["motors"]) {
@@ -83,8 +131,13 @@ bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
                 mc.protocol = m["protocol"].as<std::string>("robstride");
                 mc.master_id = m["master_id"].as<int>(0xFD);
                 mc.actuator_type = m["actuator_type"].as<int>(3);
+                mc.direction = m["direction"].as<double>(1.0);
+                mc.zero_offset = m["zero_offset"].as<double>(0.0);
                 mc.kp_default = m["kp_default"].as<double>(50.0);
                 mc.kd_default = m["kd_default"].as<double>(2.0);
+                if (m["control_mode"]) {
+                    mc.default_mode = parseControlMode(m["control_mode"].as<std::string>());
+                }
                 config.motors.push_back(mc);
             }
             std::sort(config.motors.begin(), config.motors.end(),
@@ -93,7 +146,8 @@ bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
 
         if (root["default_stand_position"]) {
             const auto& stand = root["default_stand_position"].as<std::vector<double>>();
-            config.default_stand_position = Eigen::Map<const Eigen::VectorXd>(stand.data(), stand.size());
+            config.default_stand_position =
+                Eigen::Map<const Eigen::VectorXd>(stand.data(), stand.size());
         }
 
         if (root["imu"]) {

@@ -139,19 +139,32 @@ void checkSafety(SafetyContext& ctx) {
     //     ctx.status.e_stop = true;
     // }
 
-    // Motor fault and URDF joint limit checks (limit violation triggers E-Stop)
-    const int n = std::min(12, ctx.model.numActuatedJoints());
-    for (int i = 0; i < n; ++i) {
+    // Motor fault and URDF joint limit checks (limit violation triggers E-Stop;
+    // continuous wheel joints automatically bypass position limits in RobotModel).
+    const int n = ctx.model.numActuatedJoints();
+    const int jn = ctx.joint_state_received
+                       ? std::min<int>(n, std::max(0, ctx.latest_joints.num_joints))
+                       : 0;
+    for (int i = 0; i < jn && i < static_cast<int>(ctx.latest_joints.error.size()); ++i) {
         if (ctx.latest_joints.error[i] != 0) {
             raiseLevel(ctx, 2, "Motor fault detected");
             break;
         }
     }
-    if (ctx.joint_state_received && ctx.model.isLoaded()) {
-        for (int i = 0; i < n; ++i) {
-            ctx.q_curr[i] = static_cast<double>(ctx.latest_joints.position[i]);
-            ctx.dq_curr[i] = static_cast<double>(ctx.latest_joints.velocity[i]);
-            ctx.tau_curr[i] = static_cast<double>(ctx.latest_joints.torque[i]);
+    if (ctx.joint_state_received && ctx.model.isLoaded() && jn > 0) {
+        ctx.q_curr.setZero();
+        ctx.dq_curr.setZero();
+        ctx.tau_curr.setZero();
+        for (int i = 0; i < jn; ++i) {
+            if (i < static_cast<int>(ctx.latest_joints.position.size())) {
+                ctx.q_curr[i] = static_cast<double>(ctx.latest_joints.position[i]);
+            }
+            if (i < static_cast<int>(ctx.latest_joints.velocity.size())) {
+                ctx.dq_curr[i] = static_cast<double>(ctx.latest_joints.velocity[i]);
+            }
+            if (i < static_cast<int>(ctx.latest_joints.torque.size())) {
+                ctx.tau_curr[i] = static_cast<double>(ctx.latest_joints.torque[i]);
+            }
         }
         int bad_idx = ctx.model.checkPositionLimits(ctx.q_curr);
         if (bad_idx >= 0) {
@@ -275,7 +288,10 @@ int main(int argc, char** argv) {
     ctx.lcm.subscribeFunction("POWER_STATUS", &powerStatusHandler, &ctx);
     ctx.lcm.subscribeFunction("BATTERY_STATUS", &batteryStatusHandler, &ctx);
 
-    std::cout << "safety_monitor_node started" << std::endl;
+    std::cout << "safety_monitor_node started (type="
+              << cerebellum::core::robotTypeToString(ctx.model.robotType())
+              << ", joints=" << n << ", wheels=" << ctx.model.numWheelJoints()
+              << ")" << std::endl;
 
     while (true) {
         auto start = std::chrono::steady_clock::now();

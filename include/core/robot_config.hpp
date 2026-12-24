@@ -8,27 +8,44 @@
 namespace cerebellum {
 namespace core {
 
+enum class RobotType {
+    AUTO = 0,            // Auto-detect from URDF (<robot type="..."> or continuous wheel joints)
+    QUADRUPED = 1,       // Standard point-foot quadruped (e.g., 12-DOF revolute legs)
+    WHEELED_LEGGED = 2,  // Wheeled-legged quadruped (e.g., 12 leg joints + 4 continuous wheels)
+};
+
+enum class JointControlMode : int8_t {
+    POSITION_PD = 0,
+    VELOCITY = 1,
+    TORQUE = 2,
+};
+
+RobotType parseRobotType(const std::string& type_str);
+std::string robotTypeToString(RobotType type);
+
 struct MotorConfig {
-    int id;
+    int id = 0;
     std::string can_iface;
     std::string name;
-    std::string protocol;   // motor driver protocol, e.g. "robstride"
-    int master_id = 0xFD;   // host CAN ID on the bus
-    int actuator_type = 3;  // RobStride actuator model (3 = RS03)
+    std::string protocol = "robstride";  // motor driver protocol, e.g. "robstride"
+    int master_id = 0xFD;                // host CAN ID on the bus
+    int actuator_type = 3;               // RobStride actuator model (3 = RS03)
+    double direction = 1.0;              // +1.0 or -1.0 polarity alignment to URDF axis
+    double zero_offset = 0.0;            // rad offset between encoder zero and URDF zero
     double kp_default = 50.0;
     double kd_default = 2.0;
+    JointControlMode default_mode = JointControlMode::POSITION_PD;
 };
 
 struct ModelConfig {
+    RobotType robot_type = RobotType::AUTO;
     std::string urdf_path = "config/urdf/quad_cerebellum.urdf";
     std::string imu_frame = "imu_link";
     std::vector<std::string> foot_frames = {"LF_foot", "RF_foot", "LH_foot", "RH_foot"};
-    std::vector<std::string> joint_names = {
-        "LF_HIP", "LF_THIGH", "LF_CALF",
-        "RF_HIP", "RF_THIGH", "RF_CALF",
-        "LH_HIP", "LH_THIGH", "LH_CALF",
-        "RH_HIP", "RH_THIGH", "RH_CALF",
-    };
+    // Empty means infer canonical joint order directly from the URDF.
+    std::vector<std::string> joint_names;
+    double wheel_radius = 0.09;  // Fallback wheel radius (m) if not specified in URDF
+    double track_width = 0.32;   // Lateral distance between left and right wheels (m)
 };
 
 struct ImuConfig {

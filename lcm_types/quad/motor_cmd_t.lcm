@@ -2,9 +2,11 @@ package quad;
 
 struct motor_cmd_t {
     int64_t utime;
-    float position[12];
-    float velocity[12];
-    float kp[12];
-    float kd[12];
-    float torque[12];
+    int32_t num_joints;
+    float position[num_joints];
+    float velocity[num_joints];
+    float kp[num_joints];
+    float kd[num_joints];
+    float torque[num_joints];
+    int8_t control_mode[num_joints]; // 0=position_pd, 1=velocity, 2=torque
 }

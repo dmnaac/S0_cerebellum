@@ -2,5 +2,11 @@ package quad;
 
 struct rl_action_t {
     int64_t utime;
-    float position_offset[12];  // 绝对目标关节位置（由 state_machine 已合并 default_stand + offset）
+    int32_t num_joints;
+    float position_offset[num_joints]; // absolute target joint position (rad) for leg joints
+    float velocity[num_joints];        // target joint velocity (rad/s), e.g. wheel joints
+    float kp[num_joints];              // per-joint kp (<= 0 falls back to default for position mode)
+    float kd[num_joints];              // per-joint kd (<= 0 falls back to default)
+    float torque[num_joints];          // feedforward torque (Nm)
+    int8_t control_mode[num_joints];   // 0=position_pd, 1=velocity, 2=torque
 }

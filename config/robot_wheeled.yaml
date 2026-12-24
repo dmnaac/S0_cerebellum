@@ -1,0 +1,78 @@
+robot_name: wheeled_quad_cerebellum
+robot_type: wheeled_legged   # auto | quadruped | wheeled_legged
+urdf_path: config/urdf/wheeled_quad_cerebellum.urdf
+enable_gravity_comp: false   # Bench safety default; enable once URDF inertias are verified
+control_frequency: 1000.0
+policy_frequency: 50.0
+max_roll: 0.785
+max_pitch: 0.785
+comm_timeout_us: 50000
+
+model:
+  imu_frame: imu_link
+  wheel_radius: 0.09         # Fallback if URDF wheel collision cylinder omits radius
+  track_width: 0.32          # Distance between left and right wheel contact planes (m)
+  foot_frames:
+    - LF_foot
+    - RF_foot
+    - LH_foot
+    - RH_foot
+  joint_names:
+    - LF_HIP
+    - LF_THIGH
+    - LF_CALF
+    - LF_WHEEL
+    - RF_HIP
+    - RF_THIGH
+    - RF_CALF
+    - RF_WHEEL
+    - LH_HIP
+    - LH_THIGH
+    - LH_CALF
+    - LH_WHEEL
+    - RH_HIP
+    - RH_THIGH
+    - RH_CALF
+    - RH_WHEEL
+
+imu:
+  protocol: hipnuc
+  port: /dev/ttyUSB0
+  baud: 921600
+  read_timeout_ms: 100
+
+estop:
+  enabled: true
+  chip: /dev/gpiochip6
+  line: 5
+  bias: disable
+  active_low: true
+  poll_interval_ms: 20
+  debounce_ms: 30
+
+state_light:
+  enabled: true
+  device: /dev/spidev0.0
+  speed_hz: 2400000
+  brightness: 8
+  update_period_ms: 50
+  state_timeout_ms: 500
+  safety_timeout_ms: 500
+
+default_stand_position:
+  - 0.0   # LF hip
+  - 0.7   # LF thigh
+  - -1.4  # LF calf
+  - 0.0   # LF wheel (velocity-controlled; position unused)
+  - 0.0   # RF hip
+  - 0.7   # RF thigh
+  - -1.4  # RF calf
+  - 0.0   # RF wheel
+  - 0.0   # LH hip
+  - 0.7   # LH thigh
+  - -1.4  # LH calf
+  - 0.0   # LH wheel
+  - 0.0   # RH hip
+  - 0.7   # RH thigh
+  - -1.4  # RH calf
+  - 0.0   # RH wheel

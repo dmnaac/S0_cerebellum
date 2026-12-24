@@ -27,6 +27,8 @@ struct RotorParams {
 };
 
 // Unified kinematics and dynamics interface backed by a single URDF file.
+// Supports both point-foot quadrupeds (revolute leg joints) and wheeled-legged robots
+// (revolute leg joints + continuous wheel joints).
 // Uses Pimpl so callers depend only on Eigen3 (no Pinocchio/tinyxml2 headers exposed).
 // All runtime query methods use pre-allocated internal workspaces (zero heap allocations
 // in 1 kHz real-time loops after loadFromUrdf()).
@@ -40,20 +42,33 @@ public:
     RobotModel(RobotModel&&) noexcept;
     RobotModel& operator=(RobotModel&&) noexcept;
 
-    // Load floating-base rigid-body model, joint limits, foot/IMU frames, and custom
-    // <rotor> extensions from the URDF specified in ModelConfig.
+    // Load floating-base rigid-body model, robot type, joint limits, wheel metadata,
+    // foot/IMU frames, and custom <rotor> extensions from the URDF specified in ModelConfig.
     bool loadFromUrdf(const ModelConfig& model_cfg);
     bool loadFromUrdf(const std::string& urdf_path,
                       const std::vector<std::string>& canonical_joint_names = {},
                       const std::vector<std::string>& foot_frame_names = {},
-                      const std::string& imu_frame_name = "imu_link");
+                      const std::string& imu_frame_name = "imu_link",
+                      RobotType expected_robot_type = RobotType::AUTO,
+                      double fallback_wheel_radius = 0.09);
 
     bool isLoaded() const;
 
-    // Model dimensions and metadata
+    // Robot morphology & joint classification
+    RobotType robotType() const;
+    bool isWheeledLegged() const;
     int numActuatedJoints() const;
+    int numLegJoints() const;
+    int numWheelJoints() const;
     int numFeet() const;
     const std::vector<std::string>& jointNames() const;
+    const std::vector<int>& legJointIndices() const;
+    const std::vector<int>& wheelJointIndices() const;
+    bool isContinuousJoint(int joint_index) const;
+    bool isWheelJoint(int joint_index) const;
+    double getWheelRadius(int joint_index) const;
+    double getJointNominalYInBase(int joint_index) const;
+
     const JointLimits& jointLimits() const;
     const std::vector<RotorParams>& rotorParams() const;
 
@@ -126,6 +141,8 @@ public:
                             Eigen::Vector3d& accel_base) const;
 
     // Joint limit clamping and checking helpers (canonical joint order).
+    // Continuous (unbounded wheel) joints automatically bypass position limits while
+    // still enforcing velocity and torque limits.
     void clampPosition(Eigen::VectorXd& q) const;
     void clampVelocity(Eigen::VectorXd& dq) const;
     void clampTorque(Eigen::VectorXd& tau) const;

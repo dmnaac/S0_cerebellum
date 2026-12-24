@@ -50,13 +50,11 @@ bool StateMachine::validateConfig() const {
 void StateMachine::registerPolicy(const std::string& name, std::unique_ptr<rl::PolicyModel> model) {
     policies_[name] = std::move(model);
 
-    // Assign policy model to gait states that reference it
+    // Bind policy model to gait states whose configured policy_name matches
     for (auto& [state_name, state] : states_) {
         if (state->getType() == StateType::GAIT) {
             auto* gait_state = dynamic_cast<GaitState*>(state.get());
-            if (gait_state) {
-                // For simplicity, all gait states use registered policies by name
-                // In a real system, store policy name in GaitState and match here
+            if (gait_state && gait_state->getPolicyName() == name) {
                 gait_state->setPolicyModel(policies_[name].get());
             }
         }
@@ -94,7 +92,7 @@ bool StateMachine::requestState(const std::string& state_name, const StateData& 
     current_state_name_ = state_name;
     in_transition_ = true;
     transition_time_ = 0.0f;
-    transition_duration_ = target->getTransitionDuration();
+    transition_duration_ = std::max(1e-3f, target->getTransitionDuration());
 
     return true;
 }
@@ -103,8 +101,19 @@ std::string StateMachine::getCurrentState() const {
     return current_state_name_;
 }
 
+std::string StateMachine::getPreviousState() const {
+    return previous_state_name_;
+}
+
 bool StateMachine::isTransitioning() const {
     return in_transition_;
+}
+
+float StateMachine::getTransitionProgress() const {
+    if (!in_transition_ || transition_duration_ <= 0.0f) {
+        return 1.0f;
+    }
+    return std::clamp(transition_time_ / transition_duration_, 0.0f, 1.0f);
 }
 
 bool StateMachine::update(const StateData& data, StateOutput& output) {
@@ -118,7 +127,12 @@ bool StateMachine::update(const StateData& data, StateOutput& output) {
         return false;
     }
 
-    if (in_transition_) {
+    const bool can_interpolate =
+        in_transition_ && has_previous_output_ &&
+        previous_output_.desired_position.size() == target_output_.desired_position.size() &&
+        previous_output_.desired_velocity.size() == target_output_.desired_velocity.size();
+
+    if (can_interpolate) {
         transition_time_ += data.dt;
         float alpha = std::min(1.0f, transition_time_ / transition_duration_);
 
@@ -127,10 +141,18 @@ bool StateMachine::update(const StateData& data, StateOutput& output) {
 
         output.action = (1.0f - smooth_alpha) * previous_output_.action +
                         smooth_alpha * target_output_.action;
+        output.raw_action = target_output_.raw_action;
         output.desired_position = (1.0f - smooth_alpha) * previous_output_.desired_position +
                                   smooth_alpha * target_output_.desired_position;
-        output.desired_velocity = target_output_.desired_velocity;
-        output.desired_torque = target_output_.desired_torque;
+        output.desired_velocity = (1.0f - smooth_alpha) * previous_output_.desired_velocity +
+                                  smooth_alpha * target_output_.desired_velocity;
+        output.desired_torque = (1.0f - smooth_alpha) * previous_output_.desired_torque +
+                                smooth_alpha * target_output_.desired_torque;
+        output.kp = (1.0f - smooth_alpha) * previous_output_.kp +
+                    smooth_alpha * target_output_.kp;
+        output.kd = (1.0f - smooth_alpha) * previous_output_.kd +
+                    smooth_alpha * target_output_.kd;
+        output.control_mode = target_output_.control_mode;
         output.is_valid = true;
 
         if (alpha >= 1.0f) {
@@ -138,8 +160,10 @@ bool StateMachine::update(const StateData& data, StateOutput& output) {
             previous_output_ = target_output_;
         }
     } else {
+        in_transition_ = false;
         output = target_output_;
         previous_output_ = target_output_;
+        has_previous_output_ = true;
     }
 
     return true;

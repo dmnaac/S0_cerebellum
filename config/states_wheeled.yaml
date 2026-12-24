@@ -1,0 +1,96 @@
+initial_state: stand
+
+states:
+  # Static postures (legs hold position PD, wheels brake with velocity=0)
+  - name: stand
+    type: static
+    target_position: [0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0]
+    kp: 80.0
+    kd: 3.0
+    wheel_kd: 2.0
+    transition_duration: 0.5
+
+  - name: crouch
+    type: static
+    target_position: [0.0, 1.0, -2.0, 0.0,
+                      0.0, 1.0, -2.0, 0.0,
+                      0.0, 1.0, -2.0, 0.0,
+                      0.0, 1.0, -2.0, 0.0]
+    kp: 80.0
+    kd: 3.0
+    wheel_kd: 2.0
+    transition_duration: 0.6
+
+  - name: lie
+    type: static
+    target_position: [0.0, 1.4, -2.7, 0.0,
+                      0.0, 1.4, -2.7, 0.0,
+                      0.0, 1.4, -2.7, 0.0,
+                      0.0, 1.4, -2.7, 0.0]
+    kp: 50.0
+    kd: 2.0
+    wheel_kd: 1.0
+    transition_duration: 1.0
+
+  - name: lock
+    type: static
+    target_position: [0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0]
+    kp: 150.0
+    kd: 5.0
+    wheel_kd: 5.0
+    transition_duration: 0.2
+
+  # Wheeled differential-drive state (legs hold stance, wheels drive vx + yaw_rate)
+  - name: roll
+    type: wheel_drive
+    target_position: [0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0,
+                      0.0, 0.7, -1.4, 0.0]
+    kp: 80.0
+    kd: 3.0
+    wheel_kd: 1.5
+    transition_duration: 0.3
+
+  # Dynamic RL gait / hybrid wheel-leg locomotion states
+  - name: crawl
+    type: gait
+    gait_id: 1
+    policy: default
+    kp: 50.0
+    kd: 2.0
+    wheel_kd: 1.5
+    leg_action_scale: 0.25
+    wheel_action_scale: 5.0
+    default_action: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    transition_duration: 0.5
+
+  - name: walk
+    type: gait
+    gait_id: 2
+    policy: default
+    kp: 50.0
+    kd: 2.0
+    wheel_kd: 1.5
+    leg_action_scale: 0.25
+    wheel_action_scale: 8.0
+    default_action: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    transition_duration: 0.4
+
+  - name: trot
+    type: gait
+    gait_id: 3
+    policy: default
+    kp: 50.0
+    kd: 2.0
+    wheel_kd: 1.5
+    leg_action_scale: 0.25
+    wheel_action_scale: 10.0
+    default_action: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    transition_duration: 0.3

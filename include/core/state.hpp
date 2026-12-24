@@ -12,7 +12,8 @@ namespace core {
 
 enum class StateType {
     STATIC,
-    GAIT
+    GAIT,
+    WHEEL_DRIVE
 };
 
 class State {

@@ -12,7 +12,6 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -47,12 +46,12 @@ struct SensorContext {
     bool imu_ok = false;
 };
 
-void jointHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void jointHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                   const quad::joint_state_t* msg, SensorContext* ctx) {
     ctx->joints = *msg;
 }
 
-void cmdHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void cmdHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                 const quad::user_cmd_t* msg, SensorContext* ctx) {
     ctx->latest_cmd = *msg;
 }
@@ -117,9 +116,6 @@ void publishRobotState(SensorContext& ctx) {
     ctx.robot_state.imu = ctx.imu_msg;
     ctx.robot_state.joints = ctx.joints;
     ctx.robot_state.cmd = ctx.latest_cmd;
-    for (int i = 0; i < 12; ++i) {
-        ctx.robot_state.previous_action[i] = 0.0f;
-    }
     ctx.lcm.publish("ROBOT_STATE", &ctx.robot_state);
 }
 
@@ -149,6 +145,17 @@ int main(int argc, char** argv) {
         return -1;
     }
 
+    const int n = ctx.model.numActuatedJoints();
+    ctx.joints.num_joints = n;
+    ctx.joints.position.assign(n, 0.0f);
+    ctx.joints.velocity.assign(n, 0.0f);
+    ctx.joints.torque.assign(n, 0.0f);
+    ctx.joints.temperature.assign(n, 0.0f);
+    ctx.joints.error.assign(n, 0);
+
+    ctx.robot_state.num_joints = n;
+    ctx.robot_state.previous_action.assign(n, 0.0f);
+
     ctx.imu = cerebellum::drivers::createImuDriver(ctx.config.imu);
     if (!ctx.imu) {
         std::cerr << "sensor_node: unsupported IMU protocol '"
@@ -162,7 +169,9 @@ int main(int argc, char** argv) {
     ctx.lcm.subscribeFunction("JOINT_STATE", &jointHandler, &ctx);
     ctx.lcm.subscribeFunction("USER_CMD", &cmdHandler, &ctx);
 
-    std::cout << "sensor_node started" << std::endl;
+    std::cout << "sensor_node started (type="
+              << cerebellum::core::robotTypeToString(ctx.model.robotType())
+              << ", joints=" << n << ")" << std::endl;
 
     while (!g_stop) {
         ctx.lcm.handleTimeout(0);

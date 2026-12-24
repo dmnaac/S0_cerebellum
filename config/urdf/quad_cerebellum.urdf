@@ -8,7 +8,7 @@
   Joint limits (<limit>) match the RS03 actuator bounds and are authoritative across
   motion_control_node, safety_monitor_node, and rl_policy_node.
 -->
-<robot name="quad_cerebellum">
+<robot name="quad_cerebellum" type="quadruped">
 
   <!-- ==================== Base / Trunk ==================== -->
   <link name="trunk">

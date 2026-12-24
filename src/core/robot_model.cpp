@@ -1,7 +1,6 @@
 #include "core/robot_model.hpp"
 
 #include <pinocchio/algorithm/center-of-mass.hpp>
-#include <pinocchio/algorithm/centroidal.hpp>
 #include <pinocchio/algorithm/crba.hpp>
 #include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/jacobian.hpp>
@@ -17,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 
@@ -50,11 +50,19 @@ struct RobotModel::Impl {
     std::unique_ptr<pinocchio::Data> data;
     bool loaded = false;
 
+    RobotType robot_type = RobotType::QUADRUPED;
     int num_joints = 0;
     std::vector<std::string> joint_names;
     std::vector<pinocchio::JointIndex> canonical_joint_ids;
     std::vector<int> canonical_idx_q;
+    std::vector<int> canonical_nq;
     std::vector<int> canonical_idx_v;
+    std::vector<bool> is_continuous;
+    std::vector<bool> is_wheel;
+    std::vector<double> wheel_radius;
+    std::vector<double> joint_nominal_y;
+    std::vector<int> leg_joint_indices;
+    std::vector<int> wheel_joint_indices;
 
     std::vector<std::string> foot_frame_names;
     std::vector<pinocchio::FrameIndex> foot_frame_ids;
@@ -89,7 +97,14 @@ struct RobotModel::Impl {
         q_pin[6] = qn.w();
         const int n = std::min<int>(num_joints, static_cast<int>(q_joints.size()));
         for (int i = 0; i < n; ++i) {
-            q_pin[canonical_idx_q[i]] = q_joints[i];
+            const int iq = canonical_idx_q[i];
+            if (canonical_nq[i] == 2) {
+                // Continuous (unbounded revolute) joint in Pinocchio uses [cos(q), sin(q)].
+                q_pin[iq] = std::cos(q_joints[i]);
+                q_pin[iq + 1] = std::sin(q_joints[i]);
+            } else {
+                q_pin[iq] = q_joints[i];
+            }
         }
     }
 
@@ -105,20 +120,55 @@ struct RobotModel::Impl {
         }
     }
 
-    bool parseRotorExtensions(const std::string& urdf_path) {
+    // Parse URDF custom extensions (<rotor>, <wheel>, <robot type="...">) and
+    // standard wheel <collision><geometry><cylinder radius="..."/> tags.
+    bool parseUrdfMetadata(const std::string& urdf_path,
+                           double fallback_wheel_radius,
+                           RobotType& urdf_declared_type) {
         rotors.assign(num_joints, RotorParams{});
+        wheel_radius.assign(num_joints, 0.0);
         armature_pin = Eigen::VectorXd::Zero(model.nv);
         rotor_mass = 0.0;
+        urdf_declared_type = RobotType::AUTO;
 
         tinyxml2::XMLDocument doc;
         if (doc.LoadFile(urdf_path.c_str()) != tinyxml2::XML_SUCCESS) {
-            std::cerr << "RobotModel: tinyxml2 failed to parse " << urdf_path
-                      << " for <rotor> tags" << std::endl;
+            std::cerr << "RobotModel: tinyxml2 failed to parse " << urdf_path << std::endl;
             return false;
         }
 
         const auto* robot_elem = doc.FirstChildElement("robot");
         if (!robot_elem) return false;
+
+        if (const char* type_attr = robot_elem->Attribute("type")) {
+            urdf_declared_type = parseRobotType(type_attr);
+        } else if (const auto* cereb_elem = robot_elem->FirstChildElement("cerebellum")) {
+            if (const char* rt_attr = cereb_elem->Attribute("robot_type")) {
+                urdf_declared_type = parseRobotType(rt_attr);
+            }
+        }
+
+        // Index link collision cylinder radii by link name for wheel radius extraction.
+        std::unordered_map<std::string, double> link_cylinder_radius;
+        for (const auto* link_elem = robot_elem->FirstChildElement("link");
+             link_elem != nullptr;
+             link_elem = link_elem->NextSiblingElement("link")) {
+            const char* lname = link_elem->Attribute("name");
+            if (!lname) continue;
+            for (const auto* col = link_elem->FirstChildElement("collision");
+                 col != nullptr;
+                 col = col->NextSiblingElement("collision")) {
+                const auto* geom = col->FirstChildElement("geometry");
+                if (!geom) continue;
+                const auto* cyl = geom->FirstChildElement("cylinder");
+                if (!cyl) continue;
+                double r = 0.0;
+                if (cyl->QueryDoubleAttribute("radius", &r) == tinyxml2::XML_SUCCESS && r > 0.0) {
+                    link_cylinder_radius[lname] = r;
+                    break;
+                }
+            }
+        }
 
         std::unordered_map<std::string, int> name_to_idx;
         for (int i = 0; i < num_joints; ++i) {
@@ -132,36 +182,56 @@ struct RobotModel::Impl {
             if (!jname) continue;
             auto it = name_to_idx.find(jname);
             if (it == name_to_idx.end()) continue;
+            const int ci = it->second;
 
-            const auto* rotor_elem = joint_elem->FirstChildElement("rotor");
-            if (!rotor_elem) continue;
-
-            Eigen::Vector3d axis = Eigen::Vector3d::UnitX();
-            if (const auto* axis_elem = joint_elem->FirstChildElement("axis")) {
-                axis = parseVec3Attr(axis_elem->Attribute("xyz"), axis);
-                if (axis.norm() > 1e-9) {
-                    axis.normalize();
+            // Parse optional <rotor> tag
+            if (const auto* rotor_elem = joint_elem->FirstChildElement("rotor")) {
+                Eigen::Vector3d axis = Eigen::Vector3d::UnitX();
+                if (const auto* axis_elem = joint_elem->FirstChildElement("axis")) {
+                    axis = parseVec3Attr(axis_elem->Attribute("xyz"), axis);
+                    if (axis.norm() > 1e-9) {
+                        axis.normalize();
+                    }
                 }
+
+                RotorParams rp;
+                rotor_elem->QueryDoubleAttribute("gear_ratio", &rp.gear_ratio);
+                rotor_elem->QueryDoubleAttribute("mass", &rp.mass);
+                rp.origin_xyz = parseVec3Attr(rotor_elem->Attribute("origin_xyz"),
+                                              Eigen::Vector3d::Zero());
+                double ixx = 0.0, iyy = 0.0, izz = 0.0;
+                rotor_elem->QueryDoubleAttribute("ixx", &ixx);
+                rotor_elem->QueryDoubleAttribute("iyy", &iyy);
+                rotor_elem->QueryDoubleAttribute("izz", &izz);
+                rp.inertia_diag = Eigen::Vector3d(ixx, iyy, izz);
+
+                const double i_axis = axis.cwiseAbs2().dot(rp.inertia_diag);
+                rp.reflected_inertia = rp.gear_ratio * rp.gear_ratio * i_axis;
+
+                rotors[ci] = rp;
+                armature_pin[canonical_idx_v[ci]] = rp.reflected_inertia;
+                rotor_mass += rp.mass;
             }
 
-            RotorParams rp;
-            rotor_elem->QueryDoubleAttribute("gear_ratio", &rp.gear_ratio);
-            rotor_elem->QueryDoubleAttribute("mass", &rp.mass);
-            rp.origin_xyz = parseVec3Attr(rotor_elem->Attribute("origin_xyz"),
-                                          Eigen::Vector3d::Zero());
-            double ixx = 0.0, iyy = 0.0, izz = 0.0;
-            rotor_elem->QueryDoubleAttribute("ixx", &ixx);
-            rotor_elem->QueryDoubleAttribute("iyy", &iyy);
-            rotor_elem->QueryDoubleAttribute("izz", &izz);
-            rp.inertia_diag = Eigen::Vector3d(ixx, iyy, izz);
-
-            const double i_axis = axis.cwiseAbs2().dot(rp.inertia_diag);
-            rp.reflected_inertia = rp.gear_ratio * rp.gear_ratio * i_axis;
-
-            const int ci = it->second;
-            rotors[ci] = rp;
-            armature_pin[canonical_idx_v[ci]] = rp.reflected_inertia;
-            rotor_mass += rp.mass;
+            // Wheel radius extraction for continuous/wheel joints:
+            // priority: custom <wheel radius="..."/> -> child link <collision><cylinder> -> fallback
+            if (is_wheel[ci]) {
+                double r = 0.0;
+                if (const auto* wheel_elem = joint_elem->FirstChildElement("wheel")) {
+                    wheel_elem->QueryDoubleAttribute("radius", &r);
+                }
+                if (r <= 0.0) {
+                    if (const auto* child_elem = joint_elem->FirstChildElement("child")) {
+                        if (const char* cname = child_elem->Attribute("link")) {
+                            auto rit = link_cylinder_radius.find(cname);
+                            if (rit != link_cylinder_radius.end()) {
+                                r = rit->second;
+                            }
+                        }
+                    }
+                }
+                wheel_radius[ci] = (r > 0.0) ? r : fallback_wheel_radius;
+            }
         }
 
         return true;
@@ -177,13 +247,17 @@ bool RobotModel::loadFromUrdf(const ModelConfig& model_cfg) {
     return loadFromUrdf(model_cfg.urdf_path,
                         model_cfg.joint_names,
                         model_cfg.foot_frames,
-                        model_cfg.imu_frame);
+                        model_cfg.imu_frame,
+                        model_cfg.robot_type,
+                        model_cfg.wheel_radius);
 }
 
 bool RobotModel::loadFromUrdf(const std::string& urdf_path,
                               const std::vector<std::string>& canonical_joint_names,
                               const std::vector<std::string>& foot_frame_names,
-                              const std::string& imu_frame_name) {
+                              const std::string& imu_frame_name,
+                              RobotType expected_robot_type,
+                              double fallback_wheel_radius) {
     impl_->loaded = false;
     try {
         impl_->model = pinocchio::Model();
@@ -195,16 +269,24 @@ bool RobotModel::loadFromUrdf(const std::string& urdf_path,
         return false;
     }
 
-    // Build canonical joint name list: either caller-specified or all 1-DOF actuated joints.
+    // Build canonical joint name list: either caller-specified or all 1-DOF actuated joints
+    // (revolute: nq=1, nv=1; continuous wheel: nq=2, nv=1).
     impl_->joint_names.clear();
     impl_->canonical_joint_ids.clear();
     impl_->canonical_idx_q.clear();
+    impl_->canonical_nq.clear();
     impl_->canonical_idx_v.clear();
+    impl_->is_continuous.clear();
+    impl_->is_wheel.clear();
+    impl_->leg_joint_indices.clear();
+    impl_->wheel_joint_indices.clear();
 
     if (canonical_joint_names.empty()) {
         // Joint 0 is "universe", joint 1 is "root_joint" (FreeFlyer).
         for (pinocchio::JointIndex jid = 2; jid < impl_->model.joints.size(); ++jid) {
-            if (impl_->model.joints[jid].nq() == 1 && impl_->model.joints[jid].nv() == 1) {
+            const int j_nq = impl_->model.joints[jid].nq();
+            const int j_nv = impl_->model.joints[jid].nv();
+            if ((j_nq == 1 || j_nq == 2) && j_nv == 1) {
                 impl_->joint_names.push_back(impl_->model.names[jid]);
             }
         }
@@ -215,7 +297,10 @@ bool RobotModel::loadFromUrdf(const std::string& urdf_path,
     impl_->num_joints = static_cast<int>(impl_->joint_names.size());
     impl_->canonical_joint_ids.reserve(impl_->num_joints);
     impl_->canonical_idx_q.reserve(impl_->num_joints);
+    impl_->canonical_nq.reserve(impl_->num_joints);
     impl_->canonical_idx_v.reserve(impl_->num_joints);
+    impl_->is_continuous.reserve(impl_->num_joints);
+    impl_->is_wheel.reserve(impl_->num_joints);
 
     impl_->limits.position_min.resize(impl_->num_joints);
     impl_->limits.position_max.resize(impl_->num_joints);
@@ -230,20 +315,34 @@ bool RobotModel::loadFromUrdf(const std::string& urdf_path,
             return false;
         }
         const pinocchio::JointIndex jid = impl_->model.getJointId(jname);
-        if (impl_->model.joints[jid].nq() != 1 || impl_->model.joints[jid].nv() != 1) {
+        const int j_nq = impl_->model.joints[jid].nq();
+        const int j_nv = impl_->model.joints[jid].nv();
+        if ((j_nq != 1 && j_nq != 2) || j_nv != 1) {
             std::cerr << "RobotModel: joint '" << jname
-                      << "' is not a 1-DOF joint (nq=" << impl_->model.joints[jid].nq()
-                      << ", nv=" << impl_->model.joints[jid].nv() << ")" << std::endl;
+                      << "' has unsupported dimensions (nq=" << j_nq
+                      << ", nv=" << j_nv << ")" << std::endl;
             return false;
         }
         const int iq = impl_->model.joints[jid].idx_q();
         const int iv = impl_->model.joints[jid].idx_v();
+        const bool continuous = (j_nq == 2);
+
         impl_->canonical_joint_ids.push_back(jid);
         impl_->canonical_idx_q.push_back(iq);
+        impl_->canonical_nq.push_back(j_nq);
         impl_->canonical_idx_v.push_back(iv);
+        impl_->is_continuous.push_back(continuous);
+        impl_->is_wheel.push_back(continuous);
 
-        impl_->limits.position_min[i] = impl_->model.lowerPositionLimit[iq];
-        impl_->limits.position_max[i] = impl_->model.upperPositionLimit[iq];
+        if (continuous) {
+            impl_->wheel_joint_indices.push_back(i);
+            impl_->limits.position_min[i] = -std::numeric_limits<double>::infinity();
+            impl_->limits.position_max[i] = std::numeric_limits<double>::infinity();
+        } else {
+            impl_->leg_joint_indices.push_back(i);
+            impl_->limits.position_min[i] = impl_->model.lowerPositionLimit[iq];
+            impl_->limits.position_max[i] = impl_->model.upperPositionLimit[iq];
+        }
         impl_->limits.velocity_max[i] = impl_->model.velocityLimit[iv];
         impl_->limits.torque_max[i] = impl_->model.effortLimit[iv];
     }
@@ -269,18 +368,51 @@ bool RobotModel::loadFromUrdf(const std::string& urdf_path,
     // Compute total link mass
     impl_->link_mass = pinocchio::computeTotalMass(impl_->model);
 
-    // Parse custom <rotor> tags
-    impl_->parseRotorExtensions(urdf_path);
+    // Parse URDF custom metadata (<rotor>, wheel cylinder radii, <robot type="...">)
+    RobotType urdf_declared_type = RobotType::AUTO;
+    if (!impl_->parseUrdfMetadata(urdf_path, fallback_wheel_radius, urdf_declared_type)) {
+        return false;
+    }
 
-    // Resolve IMU extrinsic frame (imu_link relative to trunk / root_joint)
+    // Resolve and validate robot type (URDF auto-detection + explicit parameter validation)
+    const bool has_wheels = !impl_->wheel_joint_indices.empty();
+    const RobotType topology_type =
+        has_wheels ? RobotType::WHEELED_LEGGED : RobotType::QUADRUPED;
+
+    if (urdf_declared_type != RobotType::AUTO && urdf_declared_type != topology_type) {
+        std::cerr << "RobotModel: URDF declares type='" << robotTypeToString(urdf_declared_type)
+                  << "' but joint topology indicates '" << robotTypeToString(topology_type)
+                  << "' (wheel joints=" << impl_->wheel_joint_indices.size() << ")" << std::endl;
+        return false;
+    }
+
+    if (expected_robot_type != RobotType::AUTO && expected_robot_type != topology_type) {
+        std::cerr << "RobotModel: config robot_type='" << robotTypeToString(expected_robot_type)
+                  << "' does not match URDF topology '" << robotTypeToString(topology_type)
+                  << "' (wheel joints=" << impl_->wheel_joint_indices.size() << ")" << std::endl;
+        return false;
+    }
+
+    impl_->robot_type = topology_type;
+
+    // Evaluate neutral FK to cache joint nominal lateral positions (for wheel differential drive)
+    // and IMU extrinsic frame (imu_link relative to trunk / root_joint).
+    pinocchio::forwardKinematics(impl_->model, *impl_->data, impl_->q_pin);
+    pinocchio::updateFramePlacements(impl_->model, *impl_->data);
+
+    impl_->joint_nominal_y.assign(impl_->num_joints, 0.0);
+    for (int i = 0; i < impl_->num_joints; ++i) {
+        const pinocchio::SE3 base_M_joint =
+            impl_->data->oMi[1].actInv(impl_->data->oMi[impl_->canonical_joint_ids[i]]);
+        impl_->joint_nominal_y[i] = base_M_joint.translation().y();
+    }
+
     impl_->has_imu_frame = false;
     impl_->R_base_imu = Eigen::Matrix3d::Identity();
     impl_->p_base_imu = Eigen::Vector3d::Zero();
     impl_->q_base_imu = Eigen::Quaterniond::Identity();
     if (!imu_frame_name.empty() && impl_->model.existFrame(imu_frame_name)) {
         const pinocchio::FrameIndex imu_fid = impl_->model.getFrameId(imu_frame_name);
-        pinocchio::forwardKinematics(impl_->model, *impl_->data, impl_->q_pin);
-        pinocchio::updateFramePlacements(impl_->model, *impl_->data);
         const pinocchio::SE3 base_M_imu =
             impl_->data->oMi[1].actInv(impl_->data->oMf[imu_fid]);
         impl_->R_base_imu = base_M_imu.rotation();
@@ -297,8 +429,24 @@ bool RobotModel::isLoaded() const {
     return impl_->loaded;
 }
 
+RobotType RobotModel::robotType() const {
+    return impl_->robot_type;
+}
+
+bool RobotModel::isWheeledLegged() const {
+    return impl_->robot_type == RobotType::WHEELED_LEGGED;
+}
+
 int RobotModel::numActuatedJoints() const {
     return impl_->num_joints;
+}
+
+int RobotModel::numLegJoints() const {
+    return static_cast<int>(impl_->leg_joint_indices.size());
+}
+
+int RobotModel::numWheelJoints() const {
+    return static_cast<int>(impl_->wheel_joint_indices.size());
 }
 
 int RobotModel::numFeet() const {
@@ -307,6 +455,34 @@ int RobotModel::numFeet() const {
 
 const std::vector<std::string>& RobotModel::jointNames() const {
     return impl_->joint_names;
+}
+
+const std::vector<int>& RobotModel::legJointIndices() const {
+    return impl_->leg_joint_indices;
+}
+
+const std::vector<int>& RobotModel::wheelJointIndices() const {
+    return impl_->wheel_joint_indices;
+}
+
+bool RobotModel::isContinuousJoint(int joint_index) const {
+    if (joint_index < 0 || joint_index >= impl_->num_joints) return false;
+    return impl_->is_continuous[joint_index];
+}
+
+bool RobotModel::isWheelJoint(int joint_index) const {
+    if (joint_index < 0 || joint_index >= impl_->num_joints) return false;
+    return impl_->is_wheel[joint_index];
+}
+
+double RobotModel::getWheelRadius(int joint_index) const {
+    if (joint_index < 0 || joint_index >= impl_->num_joints) return 0.0;
+    return impl_->wheel_radius[joint_index];
+}
+
+double RobotModel::getJointNominalYInBase(int joint_index) const {
+    if (joint_index < 0 || joint_index >= impl_->num_joints) return 0.0;
+    return impl_->joint_nominal_y[joint_index];
 }
 
 const JointLimits& RobotModel::jointLimits() const {
@@ -497,6 +673,7 @@ void RobotModel::transformImuToBase(const Eigen::Quaterniond& q_world_imu,
 void RobotModel::clampPosition(Eigen::VectorXd& q) const {
     const int n = std::min<int>(impl_->num_joints, static_cast<int>(q.size()));
     for (int i = 0; i < n; ++i) {
+        if (impl_->is_continuous[i]) continue;
         q[i] = std::clamp(q[i], impl_->limits.position_min[i], impl_->limits.position_max[i]);
     }
 }
@@ -520,6 +697,7 @@ void RobotModel::clampTorque(Eigen::VectorXd& tau) const {
 int RobotModel::checkPositionLimits(const Eigen::VectorXd& q, double margin) const {
     const int n = std::min<int>(impl_->num_joints, static_cast<int>(q.size()));
     for (int i = 0; i < n; ++i) {
+        if (impl_->is_continuous[i]) continue;
         if (q[i] < impl_->limits.position_min[i] - margin ||
             q[i] > impl_->limits.position_max[i] + margin) {
             return i;

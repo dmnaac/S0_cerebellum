@@ -5,6 +5,7 @@
 #include "core/robot_config.hpp"
 #include "drivers/joint_motor.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -31,7 +32,7 @@ struct MotorDriverContext {
     bool cmd_ready = false;
 };
 
-void motorCmdHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void motorCmdHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                      const quad::motor_cmd_t* msg, MotorDriverContext* ctx) {
     ctx->latest_cmd = *msg;
     ctx->cmd_ready = true;
@@ -60,8 +61,15 @@ int main(int argc, char** argv) {
         std::cerr << "motor_driver_node: no motors in config" << std::endl;
         return -1;
     }
-    // loadRobotConfig sorts motors by CAN ID, so index i maps to motor ID i+1.
+    // loadRobotConfig sorts motors by CAN ID, so index i maps to canonical motor index i.
     const size_t num_motors = ctx.config.motors.size();
+
+    ctx.joint_state.num_joints = static_cast<int32_t>(num_motors);
+    ctx.joint_state.position.assign(num_motors, 0.0f);
+    ctx.joint_state.velocity.assign(num_motors, 0.0f);
+    ctx.joint_state.torque.assign(num_motors, 0.0f);
+    ctx.joint_state.temperature.assign(num_motors, 0.0f);
+    ctx.joint_state.error.assign(num_motors, 0);
 
     ctx.motors.reserve(num_motors);
     for (const auto& mc : ctx.config.motors) {
@@ -84,7 +92,7 @@ int main(int argc, char** argv) {
     }
 
     ctx.lcm.subscribeFunction("MOTOR_CMD", &motorCmdHandler, &ctx);
-    std::cout << "motor_driver_node started" << std::endl;
+    std::cout << "motor_driver_node started (" << num_motors << " joints)" << std::endl;
 
     while (!g_stop) {
         auto start = std::chrono::steady_clock::now();
@@ -92,13 +100,38 @@ int main(int argc, char** argv) {
         ctx.lcm.handleTimeout(0);
 
         if (ctx.cmd_ready) {
+            const size_t cmd_n = std::min<size_t>(
+                num_motors, static_cast<size_t>(std::max(0, ctx.latest_cmd.num_joints)));
             for (size_t i = 0; i < num_motors; ++i) {
-                ctx.motors[i]->setCommand(
-                    ctx.latest_cmd.position[i],
-                    ctx.latest_cmd.velocity[i],
-                    ctx.latest_cmd.kp[i],
-                    ctx.latest_cmd.kd[i],
-                    ctx.latest_cmd.torque[i]);
+                float pos = 0.0f;
+                float vel = 0.0f;
+                float kp = 0.0f;
+                float kd = 0.0f;
+                float tau = 0.0f;
+                int8_t mode = static_cast<int8_t>(ctx.config.motors[i].default_mode);
+
+                if (i < cmd_n) {
+                    if (i < ctx.latest_cmd.position.size()) pos = ctx.latest_cmd.position[i];
+                    if (i < ctx.latest_cmd.velocity.size()) vel = ctx.latest_cmd.velocity[i];
+                    if (i < ctx.latest_cmd.kp.size()) kp = ctx.latest_cmd.kp[i];
+                    if (i < ctx.latest_cmd.kd.size()) kd = ctx.latest_cmd.kd[i];
+                    if (i < ctx.latest_cmd.torque.size()) tau = ctx.latest_cmd.torque[i];
+                    if (i < ctx.latest_cmd.control_mode.size()) mode = ctx.latest_cmd.control_mode[i];
+                }
+
+                // Enforce MIT-mode semantics for velocity / torque joints (e.g. continuous wheels)
+                const auto jmode = static_cast<cerebellum::core::JointControlMode>(mode);
+                if (jmode == cerebellum::core::JointControlMode::VELOCITY) {
+                    pos = 0.0f;
+                    kp = 0.0f;
+                } else if (jmode == cerebellum::core::JointControlMode::TORQUE) {
+                    pos = 0.0f;
+                    vel = 0.0f;
+                    kp = 0.0f;
+                    kd = 0.0f;
+                }
+
+                ctx.motors[i]->setCommand(pos, vel, kp, kd, tau);
 
                 cerebellum::drivers::JointState js{};
                 ctx.motors[i]->readState(js);
