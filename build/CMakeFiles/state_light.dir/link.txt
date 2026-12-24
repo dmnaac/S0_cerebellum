@@ -1,2 +1,0 @@
-/usr/bin/ar qc libstate_light.a CMakeFiles/state_light.dir/src/drivers/state_light.cpp.o
-/usr/bin/ranlib libstate_light.a

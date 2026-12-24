@@ -1,2 +1,0 @@
-/usr/bin/ar qc libhipnuc.a CMakeFiles/hipnuc.dir/third_party/hipnuc/hipnuc/hipnuc_data.c.o CMakeFiles/hipnuc.dir/third_party/hipnuc/hipnuc/hipnuc_decoder.c.o CMakeFiles/hipnuc.dir/third_party/hipnuc/hipnuc/hipnuc_nmea.c.o CMakeFiles/hipnuc.dir/third_party/hipnuc/hipnuc/hipnuc_can.c.o CMakeFiles/hipnuc.dir/third_party/hipnuc/hipnuc/hipnuc_i2c.c.o
-/usr/bin/ranlib libhipnuc.a

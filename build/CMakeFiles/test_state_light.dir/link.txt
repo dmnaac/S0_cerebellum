@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_state_light.dir/tests/test_state_light.cpp.o -o test_state_light  libstate_light.a 

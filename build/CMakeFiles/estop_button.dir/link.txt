@@ -1,2 +1,0 @@
-/usr/bin/ar qc libestop_button.a CMakeFiles/estop_button.dir/src/drivers/estop_button.cpp.o
-/usr/bin/ranlib libestop_button.a

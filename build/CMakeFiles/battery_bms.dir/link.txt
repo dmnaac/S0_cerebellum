@@ -1,2 +1,0 @@
-/usr/bin/ar qc libbattery_bms.a CMakeFiles/battery_bms.dir/third_party/battery/src/driver.cpp.o CMakeFiles/battery_bms.dir/third_party/battery/src/serial_posix.cpp.o
-/usr/bin/ranlib libbattery_bms.a

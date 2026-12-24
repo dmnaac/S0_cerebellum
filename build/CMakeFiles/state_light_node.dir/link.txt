@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/state_light_node.dir/src/nodes/state_light_node.cpp.o CMakeFiles/state_light_node.dir/src/core/robot_config.cpp.o -o state_light_node  -Wl,-rpath,/usr/local/lib: libstate_light.a -lyaml-cpp /usr/local/lib/liblcm.so.1.5.3 
