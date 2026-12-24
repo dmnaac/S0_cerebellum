@@ -75,6 +75,19 @@ if(UNIX)
     target_compile_features(battery_bms PUBLIC cxx_std_17)
 endif()
 
+# Third-party: SBUS remote controller driver (codec + Linux 100000 8E2 serial)
+add_library(rc_sbus STATIC
+    third_party/RC/src/sbus_parser.cpp
+)
+target_include_directories(rc_sbus PUBLIC
+    ${CMAKE_SOURCE_DIR}/third_party/RC/include
+)
+target_compile_features(rc_sbus PUBLIC cxx_std_17)
+if(UNIX)
+    target_sources(rc_sbus PRIVATE third_party/RC/src/sbus_serial.cpp)
+    target_compile_definitions(rc_sbus PRIVATE _DEFAULT_SOURCE)
+endif()
+
 # Include directories
 include_directories(
     ${CMAKE_SOURCE_DIR}/include
@@ -200,6 +213,9 @@ if(BUILD_TESTS)
 
     add_executable(test_robot_model tests/test_robot_model.cpp)
     target_link_libraries(test_robot_model PRIVATE cerebellum_core)
+
+    add_executable(test_sbus tests/test_sbus.cpp)
+    target_link_libraries(test_sbus PRIVATE rc_sbus)
 endif()
 
 # Install

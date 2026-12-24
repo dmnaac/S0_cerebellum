@@ -27,7 +27,8 @@
 ├── third_party/            # 外部引入代码（原样保留，不得修改）
 │   ├── robstride/          # RobStride RS03 电机驱动（Apache-2.0）
 │   ├── hipnuc/             # HiPNUC IMU 解码库 + Linux 串口层（Apache-2.0）
-│   └── battery/            # BMS Modbus RTU 驱动（含规约文档）
+│   ├── battery/            # BMS Modbus RTU 驱动（含规约文档）
+│   └── RC/                 # SBUS 遥控器驱动（编解码/流式解析 + Linux 串口层）
 └── tests/                  # 测试程序
 ```
 
@@ -240,6 +241,23 @@ timeout --preserve-status --signal=SIGTERM 3s ./build/state_light_node config/ro
 - `battery_node` 1Hz 轮询，发布 `BATTERY_STATUS`（总压/电流/容量/16 串单体电压/双温度/SOC/FET/保护位）；保护位变化时打印日志；每 60s 后台读一次保护参数（仅日志）；
 - 串口权限：`sudo usermod -aG dialout $USER`；建议用 udev 规则固定设备名；
 - `safety_monitor_node` 订阅 `BATTERY_STATUS`：BMS 保护中 → **E-Stop**；读错误/SOC 低/单体压差大/数据超时 → 警告。
+
+## SBUS 遥控器
+
+- 驱动代码位于 `third_party/RC/`，对应 CMake 静态库目标 `rc_sbus`（链接后包含头文件目录 `third_party/RC/include`）；
+- 核心编解码与流式解析：`#include "sbus/sbus_parser.hpp"`（命名空间 `sbus`），提供 25 字节帧 `DecodeFrame` / `EncodeFrame`（16 个 11bit 模拟通道 + CH17/CH18 数字通道 + `frame_lost` / `failsafe` 标志）以及支持噪声过滤、粘包与自动重同步的流式 `sbus::Parser`；
+- 真实遥控器接在 **`/dev/ttyS3`**（默认常量 `sbus::kDefaultDevice`，与电池 BMS 占用的 `/dev/ttyS1` 分开）；
+- Linux 串口接收：`#include "sbus/sbus_serial.hpp"` 中的 `sbus::SerialReceiver`，打开串口自动配置为 SBUS 标准 **100000 波特率、8E2（偶校验、2 停止位）**，析构/`close()` 时恢复原串口参数；`read(frame, timeout_ms)` 返回 `1`（收到帧）/`0`（超时）/`-1`（串口错误，见 `lastError()`）：
+
+  ```cpp
+  sbus::SerialReceiver rc;
+  if (rc.open()) {  // 默认打开 /dev/ttyS3，也可显式传入设备路径
+      sbus::Frame frame;
+      if (rc.read(frame, 100) == 1) { /* 使用 frame.channels / frame.failsafe 等 */ }
+  }
+  ```
+
+- **硬件接线**：标准 SBUS 为反相电平，接收机信号须经过反相电路后再接入 RK3588 UART RX；仅支持结束字节为 `0x00` 的标准 SBUS 帧；运行账户需有串口访问权限（`dialout` 组）。
 
 ## 电源板
 

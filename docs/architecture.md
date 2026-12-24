@@ -432,7 +432,8 @@ S0_cerebellum/
 ├── third_party/
 │   ├── robstride/           # RS03 电机驱动（原样引入，Apache-2.0）
 │   ├── hipnuc/              # HiPNUC IMU 库 + Linux 串口层（原样引入，Apache-2.0）
-│   └── battery/             # BMS Modbus RTU 驱动（原样引入，含规约文档）
+│   ├── battery/             # BMS Modbus RTU 驱动（原样引入，含规约文档）
+│   └── RC/                  # SBUS 遥控器驱动（编解码/流式解析 + Linux 串口层）
 ├── config/
 │   ├── robot.yaml
 │   ├── motors.yaml
