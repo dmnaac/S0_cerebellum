@@ -41,7 +41,7 @@ PID_POWER=$!
 ./battery_node "$PROJECT_ROOT/config/battery.yaml" &
 PID_BATTERY=$!
 
-./command_node &
+./command_node "$ROBOT_CFG" &
 PID_CMD=$!
 
 ./sensor_node "$ROBOT_CFG" &
@@ -53,7 +53,7 @@ PID_RL=$!
 ./motion_control_node "$ROBOT_CFG" "$MOTORS_CFG" &
 PID_MC=$!
 
-./motor_driver_node "$MOTORS_CFG" &
+./motor_driver_node "$MOTORS_CFG" "$ROBOT_CFG" &
 PID_MD=$!
 
 ./safety_monitor_node "$ROBOT_CFG" &

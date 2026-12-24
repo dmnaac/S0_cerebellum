@@ -157,11 +157,11 @@ sudo ./scripts/setup_can.sh
 ```bash
 ./build/power_board_node config/power.yaml
 ./build/battery_node config/battery.yaml
-./build/command_node
+./build/command_node config/robot.yaml
 ./build/sensor_node config/robot.yaml
 ./build/rl_policy_node config/states.yaml config/robot.yaml
 ./build/motion_control_node config/robot.yaml config/motors.yaml
-./build/motor_driver_node config/motors.yaml
+./build/motor_driver_node config/motors.yaml config/robot.yaml
 ./build/safety_monitor_node config/robot.yaml
 ./build/state_light_node config/robot.yaml
 ./build/logger_node
@@ -171,7 +171,10 @@ sudo ./scripts/setup_can.sh
 
 ```bash
 ./build/test_lcm
-./build/test_robot_model config/robot.yaml
+./build/test_robot_model config/robot.yaml config/robot_wheeled.yaml config/states_wheeled.yaml
+./build/test_sbus
+./build/test_sbus_rc
+./build/test_safety_and_states
 ./build/test_estop_button
 ./build/test_state_light
 ./build/test_can can0
@@ -205,6 +208,23 @@ timeout --preserve-status --signal=SIGTERM 3s ./build/state_light_node config/ro
   - `GaitState`：动态适配 $N$ 自由度观测（轮关节角度置零防相位漂移），腿部输出位置偏移、轮部输出目标角速度；
   - `motion_control_node` / `motor_driver_node` / `safety_monitor_node` / `sensor_node` / `rl_policy_node`：全部按 `num_joints` 动态运行，强制执行 URDF 限位与轮关节速度模式语义；
 - **上线前必做**：当前两份 URDF 中的几何尺寸、连杆惯量、轮径、`<rotor>` 参数与 `imu_link` 位姿为占位值（标有 `TODO`），在硬件上开启 `enable_gravity_comp: true` 前需替换为实测/CAD 参数。
+
+## 遥控器（SBUS RC）
+
+- `third_party/RC/` 为外部引入的 SBUS 协议解析与 Linux 100000 8E2 串口驱动（**原样保留，不得修改**）；
+- `src/drivers/sbus_rc_driver.cpp` 将 `sbus::SerialReceiver` 封装为 `RcDriver` 接口，在 `config/robot.yaml` / `config/robot_wheeled.yaml` 的 `rc:` 段配置串口（默认 `/dev/ttyS3`）、通道映射、死区、一阶滤波、三段模式开关与链路超时（`signal_timeout_ms`，默认 300ms）；
+- `command_node` 以 50Hz 读取最新 SBUS 帧并发布 `USER_CMD`；未解锁（`ch_arm` 低位）、收到 SBUS 硬件 `failsafe` 或遥控信号超时均会立即置位 `e_stop = true` 并回退到 `passive`。
+
+## 闭环安全、软起立与 ONNX 推理
+
+- **安全启动与两级保护（`PASSIVE` / `EDAMP` / `ESTOP`）**：
+  - 状态机默认从 `passive`（纯阻尼）启动，`motor_driver_node` 启动时不主动使能电机，仅在收到首个有效且无急停的 `MOTOR_CMD` 后使能；
+  - `StaticState` 进入时自动锁存当前实测关节角 `initial_position`，采用五次最小加加速度（minimum-jerk）轨迹 + 速度前馈平滑过渡到 `stand`/`crouch`/`lie`，避免上电阶跃跳变；
+  - `safety_monitor_node` 启用四元数滚转/俯仰角保护（`max_roll`/`max_pitch`）、URDF 限位检查、RC 急停/失联检查与通信超时检查；
+  - `motion_control_node`（50Hz → 1kHz 线性插值 + 可选低通滤波 + 台架力矩上限 `bench_torque_limit`）与 `motor_driver_node`（多路 CAN 总线并行轮询 + `MOTOR_CMD` 看门狗）均订阅 `SAFETY_STATUS`：`e_stop` 立即零力矩并失能电机，`e_damp` / 通信超时进入纯阻尼（`kp=0, kd=damping_kd, dq=0`）可控回落；
+  - `rl_policy_node` 收到 `e_stop` 时强制切回 `passive`，确保解除急停后不会直接跳回步态；
+- **ONNX 策略后端**：`src/rl/onnx_policy.cpp` 自动探测 ONNX 图输入/输出及 LSTM 隐状态维度，支持单模型（MLP/循环网络）与双阶段 Encoder+Actor 模型，加载时执行零输入自检；在 `config/states*.yaml` 的 `policies:` 段配置模型路径即可启用（未安装 ONNX Runtime 时自动以 stub 模式编译，不影响主工程构建）；
+- **实时调度**：`src/core/rt_utils.cpp` 封装 `mlockall`、`SCHED_FIFO`、可选 CPU 绑核（`realtime:` 段）与 Linux `timerfd` 周期定时器，应用于 1kHz 控制、驱动与安全节点。
 
 ## 电机驱动说明
 

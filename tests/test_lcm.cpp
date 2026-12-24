@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
 
     lcm.subscribe<quad::user_cmd_t>("USER_CMD", &handler);
 
-    quad::user_cmd_t cmd;
+    quad::user_cmd_t cmd{};
     cmd.utime = std::chrono::duration_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now().time_since_epoch())
                     .count();
@@ -33,6 +33,8 @@ int main(int argc, char** argv) {
     cmd.vy = 0.0;
     cmd.yaw_rate = 0.1;
     cmd.mode = 2;
+    cmd.state_name = "stand";
+    cmd.e_stop = false;
 
     lcm.publish("USER_CMD", &cmd);
 

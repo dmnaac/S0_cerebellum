@@ -11,6 +11,7 @@ namespace cerebellum {
 namespace core {
 
 enum class StateType {
+    PASSIVE,
     STATIC,
     GAIT,
     WHEEL_DRIVE

@@ -55,6 +55,44 @@ struct ImuConfig {
     int read_timeout_ms = 100;
 };
 
+struct RcConfig {
+    bool enabled = true;
+    std::string protocol = "sbus";
+    std::string port = "/dev/ttyS3";
+    int read_timeout_ms = 20;
+    int signal_timeout_ms = 300;  // Link-loss failsafe timeout
+
+    // 0-based SBUS channel indices (16 channels: 0..15)
+    int ch_vx = 2;
+    int ch_vy = 3;
+    int ch_yaw = 0;
+    int ch_arm = 4;    // 2- or 3-pos switch: high = armed, low = E-Stop/passive
+    int ch_mode = 5;   // 3-pos switch: low / mid / high state selection
+    int ch_aux = 6;    // Optional secondary switch (e.g., high = crouch / alternate gait)
+
+    // SBUS raw range (standard FrSky/Futaba/AT9S: 172..1811, center 992)
+    int raw_min = 172;
+    int raw_center = 992;
+    int raw_max = 1811;
+    int switch_low_thresh = 600;
+    int switch_high_thresh = 1400;
+
+    bool invert_vx = false;
+    bool invert_vy = false;
+    bool invert_yaw = false;
+
+    double deadband = 0.05;
+    double smoothing_alpha = 0.2;  // First-order stick filter [0..1]
+    double max_vx = 0.8;
+    double max_vy = 0.4;
+    double max_yaw_rate = 1.0;
+
+    std::string mode_low_state = "passive";
+    std::string mode_mid_state = "stand";
+    std::string mode_high_state = "trot";
+    std::string aux_high_state = "crouch";
+};
+
 struct EstopConfig {
     bool enabled = true;
     std::string chip = "/dev/gpiochip6";
@@ -75,13 +113,34 @@ struct StateLightConfig {
     int safety_timeout_ms = 500;
 };
 
+struct SafetyConfig {
+    double damping_kd = 3.0;           // Pure viscous damping Kd during EDAMP / watchdog
+    double wheel_damping_kd = 1.5;     // Wheel braking Kd during EDAMP / watchdog
+    double bench_torque_limit = 0.0;   // >0 caps all joint torques (bench "wimp" mode, Nm)
+    uint64_t action_timeout_us = 200000;  // 200 ms RL_ACTION watchdog in motion_control_node
+    double action_filter_hz = 0.0;     // >0 enables 1 kHz low-pass filter on interpolated targets
+};
+
+struct RealtimeConfig {
+    bool enable_rt = true;
+    int motor_priority = 85;
+    int motion_priority = 80;
+    int safety_priority = 75;
+    int motor_cpu = -1;   // >=0 pins node to specific CPU core (e.g. RK3588 A76 cores 4..7)
+    int motion_cpu = -1;
+    int safety_cpu = -1;
+};
+
 struct RobotConfig {
     std::vector<MotorConfig> motors;
     Eigen::VectorXd default_stand_position;
     ModelConfig model;
     ImuConfig imu;
+    RcConfig rc;
     EstopConfig estop;
     StateLightConfig state_light;
+    SafetyConfig safety;
+    RealtimeConfig realtime;
     bool enable_gravity_comp = false;
     double control_frequency = 1000.0;
     double policy_frequency = 50.0;

@@ -158,6 +158,72 @@ bool loadRobotConfig(const std::string& filepath, RobotConfig& config) {
             config.imu.read_timeout_ms = imu["read_timeout_ms"].as<int>(config.imu.read_timeout_ms);
         }
 
+        if (root["rc"]) {
+            const auto& rc = root["rc"];
+            config.rc.enabled = rc["enabled"].as<bool>(config.rc.enabled);
+            config.rc.protocol = rc["protocol"].as<std::string>(config.rc.protocol);
+            config.rc.port = rc["port"].as<std::string>(config.rc.port);
+            config.rc.read_timeout_ms = rc["read_timeout_ms"].as<int>(config.rc.read_timeout_ms);
+            config.rc.signal_timeout_ms =
+                rc["signal_timeout_ms"].as<int>(config.rc.signal_timeout_ms);
+            config.rc.ch_vx = rc["ch_vx"].as<int>(config.rc.ch_vx);
+            config.rc.ch_vy = rc["ch_vy"].as<int>(config.rc.ch_vy);
+            config.rc.ch_yaw = rc["ch_yaw"].as<int>(config.rc.ch_yaw);
+            config.rc.ch_arm = rc["ch_arm"].as<int>(config.rc.ch_arm);
+            config.rc.ch_mode = rc["ch_mode"].as<int>(config.rc.ch_mode);
+            config.rc.ch_aux = rc["ch_aux"].as<int>(config.rc.ch_aux);
+            config.rc.raw_min = rc["raw_min"].as<int>(config.rc.raw_min);
+            config.rc.raw_center = rc["raw_center"].as<int>(config.rc.raw_center);
+            config.rc.raw_max = rc["raw_max"].as<int>(config.rc.raw_max);
+            config.rc.switch_low_thresh =
+                rc["switch_low_thresh"].as<int>(config.rc.switch_low_thresh);
+            config.rc.switch_high_thresh =
+                rc["switch_high_thresh"].as<int>(config.rc.switch_high_thresh);
+            config.rc.invert_vx = rc["invert_vx"].as<bool>(config.rc.invert_vx);
+            config.rc.invert_vy = rc["invert_vy"].as<bool>(config.rc.invert_vy);
+            config.rc.invert_yaw = rc["invert_yaw"].as<bool>(config.rc.invert_yaw);
+            config.rc.deadband = rc["deadband"].as<double>(config.rc.deadband);
+            config.rc.smoothing_alpha = rc["smoothing_alpha"].as<double>(config.rc.smoothing_alpha);
+            config.rc.max_vx = rc["max_vx"].as<double>(config.rc.max_vx);
+            config.rc.max_vy = rc["max_vy"].as<double>(config.rc.max_vy);
+            config.rc.max_yaw_rate = rc["max_yaw_rate"].as<double>(config.rc.max_yaw_rate);
+            config.rc.mode_low_state =
+                rc["mode_low_state"].as<std::string>(config.rc.mode_low_state);
+            config.rc.mode_mid_state =
+                rc["mode_mid_state"].as<std::string>(config.rc.mode_mid_state);
+            config.rc.mode_high_state =
+                rc["mode_high_state"].as<std::string>(config.rc.mode_high_state);
+            config.rc.aux_high_state =
+                rc["aux_high_state"].as<std::string>(config.rc.aux_high_state);
+        }
+
+        if (root["safety"]) {
+            const auto& safety = root["safety"];
+            config.safety.damping_kd = safety["damping_kd"].as<double>(config.safety.damping_kd);
+            config.safety.wheel_damping_kd =
+                safety["wheel_damping_kd"].as<double>(config.safety.wheel_damping_kd);
+            config.safety.bench_torque_limit =
+                safety["bench_torque_limit"].as<double>(config.safety.bench_torque_limit);
+            config.safety.action_timeout_us =
+                safety["action_timeout_us"].as<uint64_t>(config.safety.action_timeout_us);
+            config.safety.action_filter_hz =
+                safety["action_filter_hz"].as<double>(config.safety.action_filter_hz);
+        }
+
+        if (root["realtime"]) {
+            const auto& rt = root["realtime"];
+            config.realtime.enable_rt = rt["enable_rt"].as<bool>(config.realtime.enable_rt);
+            config.realtime.motor_priority =
+                rt["motor_priority"].as<int>(config.realtime.motor_priority);
+            config.realtime.motion_priority =
+                rt["motion_priority"].as<int>(config.realtime.motion_priority);
+            config.realtime.safety_priority =
+                rt["safety_priority"].as<int>(config.realtime.safety_priority);
+            config.realtime.motor_cpu = rt["motor_cpu"].as<int>(config.realtime.motor_cpu);
+            config.realtime.motion_cpu = rt["motion_cpu"].as<int>(config.realtime.motion_cpu);
+            config.realtime.safety_cpu = rt["safety_cpu"].as<int>(config.realtime.safety_cpu);
+        }
+
         if (root["estop"]) {
             const auto& estop = root["estop"];
             config.estop.enabled = estop["enabled"].as<bool>(config.estop.enabled);

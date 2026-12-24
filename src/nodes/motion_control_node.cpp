@@ -3,9 +3,12 @@
 #include <quad/joint_state_t.hpp>
 #include <quad/motor_cmd_t.hpp>
 #include <quad/rl_action_t.hpp>
+#include <quad/safety_status_t.hpp>
 
+#include "core/lowpass_filter.hpp"
 #include "core/robot_config.hpp"
 #include "core/robot_model.hpp"
+#include "core/rt_utils.hpp"
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -14,7 +17,6 @@
 #include <csignal>
 #include <iostream>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -25,6 +27,13 @@ void onSignal(int) {
     g_stop = 1;
 }
 
+uint64_t monotonicUs() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
 } // namespace
 
 struct ControlContext {
@@ -33,14 +42,22 @@ struct ControlContext {
     cerebellum::core::RobotConfig motor_config;
     cerebellum::core::RobotModel model;
 
+    quad::rl_action_t prev_action{};
     quad::rl_action_t latest_action{};
     quad::joint_state_t latest_joints{};
     quad::imu_t latest_imu{};
+    quad::safety_status_t latest_safety{};
     quad::motor_cmd_t motor_cmd{};
 
     bool action_ready = false;
+    bool prev_action_ready = false;
     bool joints_ready = false;
     bool imu_ready = false;
+    bool safety_received = false;
+
+    uint64_t action_rx_us = 0;
+    uint64_t safety_rx_us = 0;
+    double policy_period_us = 20000.0;
 
     // Pre-allocated real-time buffers (zero heap allocation in 1 kHz loop)
     Eigen::VectorXd q_curr;
@@ -51,11 +68,18 @@ struct ControlContext {
     Eigen::VectorXd kp_default;
     Eigen::VectorXd kd_default;
     std::vector<int8_t> default_mode;
+    std::vector<cerebellum::core::LowpassFilter> pos_filters;
+    bool use_pos_filter = false;
 };
 
 void actionHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                    const quad::rl_action_t* msg, ControlContext* ctx) {
+    if (ctx->action_ready) {
+        ctx->prev_action = ctx->latest_action;
+        ctx->prev_action_ready = true;
+    }
     ctx->latest_action = *msg;
+    ctx->action_rx_us = monotonicUs();
     ctx->action_ready = true;
 }
 
@@ -71,30 +95,97 @@ void imuHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel
     ctx->imu_ready = true;
 }
 
-void computeMotorCommand(ControlContext& ctx) {
+void safetyHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
+                   const quad::safety_status_t* msg, ControlContext* ctx) {
+    ctx->latest_safety = *msg;
+    ctx->safety_rx_us = monotonicUs();
+    ctx->safety_received = true;
+}
+
+void fillZeroTorque(ControlContext& ctx) {
+    const int n = ctx.model.numActuatedJoints();
+    for (int i = 0; i < n; ++i) {
+        ctx.motor_cmd.position[i] = 0.0f;
+        ctx.motor_cmd.velocity[i] = 0.0f;
+        ctx.motor_cmd.kp[i] = 0.0f;
+        ctx.motor_cmd.kd[i] = 0.0f;
+        ctx.motor_cmd.torque[i] = 0.0f;
+        ctx.motor_cmd.control_mode[i] =
+            static_cast<int8_t>(cerebellum::core::JointControlMode::TORQUE);
+    }
+}
+
+void fillDamping(ControlContext& ctx) {
+    const int n = ctx.model.numActuatedJoints();
+    for (int i = 0; i < n; ++i) {
+        const float kd = static_cast<float>(ctx.model.isWheelJoint(i)
+                                                ? ctx.robot_config.safety.wheel_damping_kd
+                                                : ctx.robot_config.safety.damping_kd);
+        ctx.motor_cmd.position[i] = 0.0f;
+        ctx.motor_cmd.velocity[i] = 0.0f;
+        ctx.motor_cmd.kp[i] = 0.0f;
+        ctx.motor_cmd.kd[i] = kd;
+        ctx.motor_cmd.torque[i] = 0.0f;
+        ctx.motor_cmd.control_mode[i] =
+            static_cast<int8_t>(cerebellum::core::JointControlMode::VELOCITY);
+    }
+}
+
+void computeMotorCommand(ControlContext& ctx, uint64_t now_us) {
+    // 1. Closed safety loop: hard E-Stop -> zero torque; EDAMP or RL_ACTION timeout -> damping.
+    if (ctx.safety_received && ctx.latest_safety.e_stop) {
+        fillZeroTorque(ctx);
+        return;
+    }
+    const bool action_stale =
+        !ctx.action_ready ||
+        (now_us - ctx.action_rx_us > ctx.robot_config.safety.action_timeout_us);
+    if ((ctx.safety_received && ctx.latest_safety.e_damp) || action_stale) {
+        fillDamping(ctx);
+        return;
+    }
+
     const int n = ctx.model.numActuatedJoints();
     const int act_n = std::min<int>(n, std::max(0, ctx.latest_action.num_joints));
+    const int prev_n = ctx.prev_action_ready
+                           ? std::min<int>(n, std::max(0, ctx.prev_action.num_joints))
+                           : 0;
     const int jnt_n = ctx.joints_ready
                           ? std::min<int>(n, std::max(0, ctx.latest_joints.num_joints))
                           : 0;
 
-    for (int i = 0; i < n; ++i) {
-        const double act_pos = (i < act_n && i < static_cast<int>(ctx.latest_action.position_offset.size()))
-                                   ? static_cast<double>(ctx.latest_action.position_offset[i])
-                                   : 0.0;
-        const double act_vel = (i < act_n && i < static_cast<int>(ctx.latest_action.velocity.size()))
-                                   ? static_cast<double>(ctx.latest_action.velocity[i])
-                                   : 0.0;
-        const double act_tau = (i < act_n && i < static_cast<int>(ctx.latest_action.torque.size()))
-                                   ? static_cast<double>(ctx.latest_action.torque[i])
-                                   : 0.0;
+    // 50 Hz -> 1 kHz linear interpolation factor across policy period
+    const double interp_alpha =
+        (ctx.prev_action_ready && ctx.policy_period_us > 1.0)
+            ? std::clamp(static_cast<double>(now_us - ctx.action_rx_us) / ctx.policy_period_us,
+                         0.0, 1.0)
+            : 1.0;
 
-        ctx.q_des[i] = act_pos;
-        ctx.dq_des[i] = act_vel;
-        ctx.tau_ff[i] = act_tau;
+    auto lerpVec = [&](const std::vector<float>& prev_v,
+                       const std::vector<float>& curr_v,
+                       int i) -> double {
+        const double c = (i < act_n && i < static_cast<int>(curr_v.size()))
+                             ? static_cast<double>(curr_v[i])
+                             : 0.0;
+        if (i < prev_n && i < static_cast<int>(prev_v.size())) {
+            const double p = static_cast<double>(prev_v[i]);
+            return p + interp_alpha * (c - p);
+        }
+        return c;
+    };
+
+    for (int i = 0; i < n; ++i) {
+        double q_target = lerpVec(ctx.prev_action.position_offset,
+                                  ctx.latest_action.position_offset, i);
+        if (ctx.use_pos_filter && !ctx.model.isWheelJoint(i)) {
+            q_target = ctx.pos_filters[i].update(q_target);
+        }
+        ctx.q_des[i] = q_target;
+        ctx.dq_des[i] = lerpVec(ctx.prev_action.velocity, ctx.latest_action.velocity, i);
+        ctx.tau_ff[i] = lerpVec(ctx.prev_action.torque, ctx.latest_action.torque, i);
         ctx.q_curr[i] = (i < jnt_n && i < static_cast<int>(ctx.latest_joints.position.size()))
                             ? static_cast<double>(ctx.latest_joints.position[i])
-                            : act_pos;
+                            : q_target;
     }
 
     if (ctx.robot_config.enable_gravity_comp) {
@@ -115,6 +206,14 @@ void computeMotorCommand(ControlContext& ctx) {
     ctx.model.clampVelocity(ctx.dq_des);
     ctx.model.clampTorque(ctx.tau_ff);
 
+    // Optional bench "wimp" torque cap for safe initial hardware bring-up
+    const double bench_cap = ctx.robot_config.safety.bench_torque_limit;
+    if (bench_cap > 0.0) {
+        for (int i = 0; i < n; ++i) {
+            ctx.tau_ff[i] = std::clamp(ctx.tau_ff[i], -bench_cap, bench_cap);
+        }
+    }
+
     for (int i = 0; i < n; ++i) {
         int8_t mode = ctx.default_mode[i];
         if (i < act_n && i < static_cast<int>(ctx.latest_action.control_mode.size())) {
@@ -129,12 +228,16 @@ void computeMotorCommand(ControlContext& ctx) {
         double kp = ctx.kp_default[i];
         double kd = ctx.kd_default[i];
         if (i < act_n && i < static_cast<int>(ctx.latest_action.kp.size()) &&
-            ctx.latest_action.kp[i] > 0.0f) {
-            kp = static_cast<double>(ctx.latest_action.kp[i]);
+            ctx.latest_action.kp[i] >= 0.0f) {
+            const double kp_interp = lerpVec(ctx.prev_action.kp, ctx.latest_action.kp, i);
+            if (kp_interp > 0.0 ||
+                mode != static_cast<int8_t>(cerebellum::core::JointControlMode::POSITION_PD)) {
+                kp = kp_interp;
+            }
         }
         if (i < act_n && i < static_cast<int>(ctx.latest_action.kd.size()) &&
             ctx.latest_action.kd[i] > 0.0f) {
-            kd = static_cast<double>(ctx.latest_action.kd[i]);
+            kd = lerpVec(ctx.prev_action.kd, ctx.latest_action.kd, i);
         }
 
         const auto jmode = static_cast<cerebellum::core::JointControlMode>(mode);
@@ -191,6 +294,9 @@ int main(int argc, char** argv) {
     }
 
     const int n = ctx.model.numActuatedJoints();
+    ctx.policy_period_us =
+        ctx.robot_config.policy_frequency > 0.0 ? (1e6 / ctx.robot_config.policy_frequency) : 20000.0;
+
     ctx.q_curr = Eigen::VectorXd::Zero(n);
     ctx.q_des = Eigen::VectorXd::Zero(n);
     ctx.dq_des = Eigen::VectorXd::Zero(n);
@@ -208,6 +314,15 @@ int main(int argc, char** argv) {
             ctx.default_mode[i] =
                 static_cast<int8_t>(cerebellum::core::JointControlMode::POSITION_PD);
         }
+    }
+
+    if (ctx.robot_config.safety.action_filter_hz > 0.0) {
+        const double dt = 1.0 / std::max(1.0, ctx.robot_config.control_frequency);
+        ctx.pos_filters.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            ctx.pos_filters.emplace_back(ctx.robot_config.safety.action_filter_hz, dt);
+        }
+        ctx.use_pos_filter = true;
     }
 
     // Pre-size published LCM message vectors once for zero heap allocation at 1 kHz.
@@ -229,31 +344,42 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (ctx.robot_config.realtime.enable_rt) {
+        cerebellum::core::configureRealtimeThread(
+            "motion_control_node", ctx.robot_config.realtime.motion_priority,
+            ctx.robot_config.realtime.motion_cpu);
+    }
+
     ctx.lcm.subscribeFunction("RL_ACTION", &actionHandler, &ctx);
     ctx.lcm.subscribeFunction("JOINT_STATE", &jointHandler, &ctx);
     ctx.lcm.subscribeFunction("IMU", &imuHandler, &ctx);
+    ctx.lcm.subscribeFunction("SAFETY_STATUS", &safetyHandler, &ctx);
 
     std::cout << "motion_control_node started (type="
               << cerebellum::core::robotTypeToString(ctx.model.robotType())
               << ", joints=" << n
               << ", wheels=" << ctx.model.numWheelJoints()
               << ", gravity_comp=" << (ctx.robot_config.enable_gravity_comp ? "on" : "off")
+              << ", bench_torque_cap=" << ctx.robot_config.safety.bench_torque_limit
               << ")" << std::endl;
 
+    cerebellum::core::RealtimeLoopTimer timer(ctx.robot_config.control_frequency,
+                                              "motion_control_node");
+
     while (!g_stop) {
-        auto start = std::chrono::steady_clock::now();
+        timer.beginIteration();
 
         ctx.lcm.handleTimeout(0);
+        const uint64_t now_us = monotonicUs();
 
-        if (ctx.action_ready) {
-            computeMotorCommand(ctx);
-            ctx.motor_cmd.utime = std::chrono::duration_cast<std::chrono::microseconds>(
-                                      std::chrono::steady_clock::now().time_since_epoch())
-                                      .count();
+        if (ctx.action_ready || (ctx.safety_received &&
+                                 (ctx.latest_safety.e_stop || ctx.latest_safety.e_damp))) {
+            computeMotorCommand(ctx, now_us);
+            ctx.motor_cmd.utime = static_cast<int64_t>(now_us);
             ctx.lcm.publish("MOTOR_CMD", &ctx.motor_cmd);
         }
 
-        std::this_thread::sleep_until(start + std::chrono::microseconds(1000)); // 1kHz
+        timer.endIterationAndWait();
     }
 
     return 0;

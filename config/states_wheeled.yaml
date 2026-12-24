@@ -1,6 +1,20 @@
-initial_state: stand
+initial_state: passive
+
+# Optional ONNX policies (uncomment once trained .onnx models are placed in models/)
+# policies:
+#   - name: default
+#     backend: onnx
+#     encoder_path: models/QuadEncodernet.onnx
+#     actor_path: models/QuadActornet.onnx
 
 states:
+  # Safe startup / E-Stop reset state (pure viscous damping)
+  - name: passive
+    type: passive
+    damping_kd: 2.0
+    wheel_kd: 1.0
+    transition_duration: 0.2
+
   # Static postures (legs hold position PD, wheels brake with velocity=0)
   - name: stand
     type: static

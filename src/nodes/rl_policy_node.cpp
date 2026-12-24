@@ -1,13 +1,16 @@
 #include <lcm/lcm-cpp.hpp>
 #include <quad/rl_action_t.hpp>
 #include <quad/robot_state_t.hpp>
+#include <quad/safety_status_t.hpp>
 #include <quad/state_status_t.hpp>
 #include <quad/user_cmd_t.hpp>
 
 #include "core/robot_config.hpp"
 #include "core/robot_model.hpp"
+#include "core/rt_utils.hpp"
 #include "core/state_context.hpp"
 #include "core/state_machine.hpp"
+#include "rl/onnx_policy.hpp"
 #include "rl/policy_model.hpp"
 #include "utils/config_parser.hpp"
 
@@ -16,11 +19,10 @@
 #include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <filesystem>
 #include <iostream>
 #include <memory>
-#include <thread>
-
-// TODO: implement concrete PolicyModel (OnnxPolicy / RknnPolicy)
+#include <string>
 
 namespace {
 
@@ -30,12 +32,27 @@ void onSignal(int) {
     g_stop = 1;
 }
 
+std::string resolvePolicyPath(const std::string& states_cfg_path, const std::string& p) {
+    if (p.empty()) return p;
+    namespace fs = std::filesystem;
+    fs::path fp(p);
+    if (fp.is_absolute() || fs::exists(fp)) return fp.string();
+    fs::path cfg_dir = fs::path(states_cfg_path).parent_path();
+    if (!cfg_dir.empty()) {
+        if (fs::exists(cfg_dir / fp)) return (cfg_dir / fp).string();
+        fs::path root = cfg_dir.parent_path();
+        if (!root.empty() && fs::exists(root / fp)) return (root / fp).string();
+    }
+    return p;
+}
+
 } // namespace
 
 struct PolicyContext {
     lcm::LCM lcm;
     quad::robot_state_t robot_state{};
     quad::user_cmd_t latest_cmd{};
+    quad::safety_status_t latest_safety{};
     quad::rl_action_t action{};
     quad::state_status_t state_status{};
 
@@ -50,6 +67,7 @@ struct PolicyContext {
 
     bool state_ready = false;
     bool cmd_ready = false;
+    bool safety_estop = false;
     int64_t last_update_time = 0;
 };
 
@@ -64,9 +82,21 @@ void userCmdHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*cha
     ctx->latest_cmd = *msg;
     ctx->cmd_ready = true;
 
-    // Request state transition based on user command
-    if (!msg->state_name.empty() && ctx->state_machine) {
+    if (!ctx->state_machine) return;
+
+    if (msg->e_stop || ctx->safety_estop) {
+        ctx->state_machine->requestState("passive", ctx->state_data);
+    } else if (!msg->state_name.empty()) {
         ctx->state_machine->requestState(msg->state_name, ctx->state_data);
+    }
+}
+
+void safetyHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
+                   const quad::safety_status_t* msg, PolicyContext* ctx) {
+    ctx->latest_safety = *msg;
+    ctx->safety_estop = msg->e_stop;
+    if (msg->e_stop && ctx->state_machine) {
+        ctx->state_machine->requestState("passive", ctx->state_data);
     }
 }
 
@@ -107,7 +137,7 @@ void updateStateData(PolicyContext& ctx) {
     data.utime = now_us;
     data.dt = ctx.last_update_time > 0
                   ? static_cast<float>(now_us - ctx.last_update_time) / 1e6f
-                  : 0.02f;
+                  : static_cast<float>(1.0 / std::max(1.0, ctx.robot_config.policy_frequency));
     ctx.last_update_time = now_us;
 }
 
@@ -165,6 +195,36 @@ void publishStateStatus(PolicyContext& ctx) {
     ctx.lcm.publish("STATE_STATUS", &ctx.state_status);
 }
 
+void loadConfiguredPolicies(const YAML::Node& root,
+                            const std::string& states_cfg_path,
+                            cerebellum::core::StateMachine& sm) {
+    if (!root["policies"]) return;
+    for (const auto& entry : root["policies"]) {
+        const std::string name = entry["name"].as<std::string>("default");
+        const std::string backend = entry["backend"].as<std::string>("onnx");
+        if (backend != "onnx") {
+            std::cerr << "rl_policy_node: unsupported policy backend '" << backend
+                      << "' for '" << name << "'" << std::endl;
+            continue;
+        }
+        auto policy = std::make_unique<cerebellum::rl::OnnxPolicy>();
+        bool ok = false;
+        if (entry["encoder_path"] && entry["actor_path"]) {
+            ok = policy->loadDual(
+                resolvePolicyPath(states_cfg_path, entry["encoder_path"].as<std::string>()),
+                resolvePolicyPath(states_cfg_path, entry["actor_path"].as<std::string>()));
+        } else if (entry["path"]) {
+            ok = policy->load(resolvePolicyPath(states_cfg_path, entry["path"].as<std::string>()));
+        }
+        if (ok) {
+            sm.registerPolicy(name, std::move(policy));
+        } else {
+            std::cerr << "rl_policy_node: failed to load policy '" << name
+                      << "' (gait states using it will fall back to default_action)" << std::endl;
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
@@ -175,7 +235,6 @@ int main(int argc, char** argv) {
         return -1;
     }
 
-    // Load state machine config
     std::string states_config = "config/states.yaml";
     std::string robot_config = "config/robot.yaml";
     if (argc > 1) {
@@ -238,24 +297,26 @@ int main(int argc, char** argv) {
     ctx.action.control_mode.assign(n, 0);
 
     ctx.state_machine = std::make_unique<cerebellum::core::StateMachine>(parser.getRoot());
+    loadConfiguredPolicies(parser.getRoot(), states_config, *ctx.state_machine);
+
     std::cout << "rl_policy_node: type="
               << cerebellum::core::robotTypeToString(ctx.model.robotType())
               << ", joints=" << n
               << ", wheels=" << ctx.model.numWheelJoints()
-              << ", current state=" << ctx.state_machine->getCurrentState() << std::endl;
-
-    // TODO: load RL policy model(s) and register with state machine
-    // auto policy = std::make_unique<OnnxPolicy>();
-    // policy->load("models/default_policy.onnx");
-    // ctx.state_machine->registerPolicy("default", std::move(policy));
+              << ", initial state=" << ctx.state_machine->getCurrentState()
+              << ", onnx_runtime=" << (cerebellum::rl::OnnxPolicy::isAvailable() ? "enabled" : "off")
+              << std::endl;
 
     ctx.lcm.subscribeFunction("ROBOT_STATE", &robotStateHandler, &ctx);
     ctx.lcm.subscribeFunction("USER_CMD", &userCmdHandler, &ctx);
+    ctx.lcm.subscribeFunction("SAFETY_STATUS", &safetyHandler, &ctx);
 
     std::cout << "rl_policy_node started" << std::endl;
 
+    cerebellum::core::RealtimeLoopTimer timer(ctx.robot_config.policy_frequency, "rl_policy_node");
+
     while (!g_stop) {
-        auto start = std::chrono::steady_clock::now();
+        timer.beginIteration();
 
         ctx.lcm.handleTimeout(0);
 
@@ -269,7 +330,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        std::this_thread::sleep_until(start + std::chrono::milliseconds(20)); // 50Hz
+        timer.endIterationAndWait();
     }
 
     return 0;

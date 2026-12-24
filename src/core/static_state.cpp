@@ -15,10 +15,35 @@ StaticState::StaticState(const std::string& name, const Eigen::VectorXf& target_
       wheel_kd_(wheel_kd),
       transition_duration_(transition_duration) {}
 
+void StaticState::onEnter(const StateData& data, const std::string& /*prev_state*/) {
+    elapsed_time_ = 0.0f;
+    if (data.joint_position.size() > 0) {
+        initial_position_ = data.joint_position;
+        has_initial_ = true;
+    } else {
+        has_initial_ = false;
+    }
+}
+
 bool StaticState::computeOutput(const StateData& data, StateOutput& output) {
     const int n = (data.joint_position.size() > 0)
                       ? static_cast<int>(data.joint_position.size())
                       : static_cast<int>(target_position_.size());
+
+    if (!has_initial_) {
+        initial_position_ = (data.joint_position.size() == n)
+                                ? data.joint_position
+                                : target_position_;
+        has_initial_ = true;
+        elapsed_time_ = 0.0f;
+    }
+
+    const float T = std::max(1e-3f, transition_duration_);
+    elapsed_time_ = std::min(T, elapsed_time_ + std::max(0.0f, data.dt));
+    const float s = std::clamp(elapsed_time_ / T, 0.0f, 1.0f);
+    // Minimum-jerk profile: zero velocity and zero acceleration at s=0 and s=1.
+    const float h = s * s * s * (10.0f + s * (-15.0f + 6.0f * s));
+    const float dh_dt = (s < 1.0f) ? (30.0f * s * s * (1.0f - s) * (1.0f - s) / T) : 0.0f;
 
     output.desired_position = Eigen::VectorXf::Zero(n);
     output.desired_velocity = Eigen::VectorXf::Zero(n);
@@ -29,6 +54,7 @@ bool StaticState::computeOutput(const StateData& data, StateOutput& output) {
     output.control_mode.assign(n, JointControlMode::POSITION_PD);
 
     const int nt = std::min<int>(n, static_cast<int>(target_position_.size()));
+    const int ni = std::min<int>(n, static_cast<int>(initial_position_.size()));
     for (int i = 0; i < n; ++i) {
         const bool is_wheel = (i < static_cast<int>(data.joint_is_wheel.size())) &&
                               data.joint_is_wheel[i];
@@ -39,7 +65,10 @@ bool StaticState::computeOutput(const StateData& data, StateOutput& output) {
             output.kp(i) = 0.0f;
             output.kd(i) = wheel_kd_;
         } else if (i < nt) {
-            output.desired_position(i) = target_position_(i);
+            const float q0 = (i < ni) ? initial_position_(i) : target_position_(i);
+            const float dq = target_position_(i) - q0;
+            output.desired_position(i) = q0 + h * dq;
+            output.desired_velocity(i) = dh_dt * dq;
         }
     }
 

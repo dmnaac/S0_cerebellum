@@ -7,6 +7,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Options
 option(BUILD_TESTS "Build tests" ON)
+option(ENABLE_ONNX_RUNTIME "Enable ONNX Runtime backend for OnnxPolicy" ON)
 
 # Find dependencies
 find_package(Threads REQUIRED)
@@ -88,6 +89,21 @@ if(UNIX)
     target_compile_definitions(rc_sbus PRIVATE _DEFAULT_SOURCE)
 endif()
 
+# Optional: ONNX Runtime C++ library for OnnxPolicy
+set(ONNXRUNTIME_FOUND FALSE)
+if(ENABLE_ONNX_RUNTIME)
+    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+        HINTS /usr/local/include /usr/include /usr/local/include/onnxruntime/core/session)
+    find_library(ONNXRUNTIME_LIB onnxruntime
+        HINTS /usr/local/lib /usr/lib /usr/lib/aarch64-linux-gnu)
+    if(ONNXRUNTIME_INCLUDE_DIR AND ONNXRUNTIME_LIB)
+        set(ONNXRUNTIME_FOUND TRUE)
+        message(STATUS "ONNX Runtime found: ${ONNXRUNTIME_LIB}")
+    else()
+        message(STATUS "ONNX Runtime not found: OnnxPolicy will compile in stub mode")
+    endif()
+endif()
+
 # Include directories
 include_directories(
     ${CMAKE_SOURCE_DIR}/include
@@ -97,11 +113,13 @@ include_directories(
 # Core library
 set(CORE_SOURCES
     src/core/periodic_task.cpp
+    src/core/rt_utils.cpp
     src/core/lowpass_filter.cpp
     src/core/robot_config.cpp
     src/core/robot_model.cpp
     src/core/state.cpp
     src/core/state_machine.cpp
+    src/core/passive_state.cpp
     src/core/static_state.cpp
     src/core/gait_state.cpp
     src/core/wheel_drive_state.cpp
@@ -114,10 +132,12 @@ set(DRIVER_SOURCES
     src/drivers/power_board.cpp
     src/drivers/imu_driver.cpp
     src/drivers/hipnuc_imu_driver.cpp
+    src/drivers/sbus_rc_driver.cpp
 )
 
 set(RL_SOURCES
     src/rl/policy_model.cpp
+    src/rl/onnx_policy.cpp
 )
 
 set(UTIL_SOURCES
@@ -155,8 +175,14 @@ target_link_libraries(cerebellum_core PUBLIC
     lcm
     robstride_driver
     hipnuc_serial
+    rc_sbus
     estop_button
 )
+if(ONNXRUNTIME_FOUND)
+    target_compile_definitions(cerebellum_core PUBLIC CEREBELLUM_HAS_ONNXRUNTIME)
+    target_include_directories(cerebellum_core PUBLIC ${ONNXRUNTIME_INCLUDE_DIR})
+    target_link_libraries(cerebellum_core PUBLIC ${ONNXRUNTIME_LIB})
+endif()
 
 # Nodes
 set(NODES
@@ -216,6 +242,12 @@ if(BUILD_TESTS)
 
     add_executable(test_sbus tests/test_sbus.cpp)
     target_link_libraries(test_sbus PRIVATE rc_sbus)
+
+    add_executable(test_sbus_rc tests/test_sbus_rc.cpp)
+    target_link_libraries(test_sbus_rc PRIVATE cerebellum_core)
+
+    add_executable(test_safety_and_states tests/test_safety_and_states.cpp)
+    target_link_libraries(test_safety_and_states PRIVATE cerebellum_core)
 endif()
 
 # Install

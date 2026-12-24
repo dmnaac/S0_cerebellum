@@ -41,6 +41,52 @@ imu:
   baud: 921600
   read_timeout_ms: 100
 
+rc:
+  enabled: true
+  protocol: sbus
+  port: /dev/ttyS3
+  read_timeout_ms: 20
+  signal_timeout_ms: 300
+  ch_vx: 2
+  ch_vy: 3
+  ch_yaw: 0
+  ch_arm: 4            # High (>1400) = armed; low = E-Stop / passive
+  ch_mode: 5           # Low = passive, Mid = stand, High = roll (wheel_drive)
+  ch_aux: 6            # High in Mid mode = crouch
+  raw_min: 172
+  raw_center: 992
+  raw_max: 1811
+  switch_low_thresh: 600
+  switch_high_thresh: 1400
+  invert_vx: false
+  invert_vy: false
+  invert_yaw: false
+  deadband: 0.05
+  smoothing_alpha: 0.2
+  max_vx: 1.0
+  max_vy: 0.4
+  max_yaw_rate: 1.2
+  mode_low_state: passive
+  mode_mid_state: stand
+  mode_high_state: roll
+  aux_high_state: crouch
+
+safety:
+  damping_kd: 3.0
+  wheel_damping_kd: 1.5
+  bench_torque_limit: 0.0
+  action_timeout_us: 200000
+  action_filter_hz: 0.0
+
+realtime:
+  enable_rt: true
+  motor_priority: 85
+  motion_priority: 80
+  safety_priority: 75
+  motor_cpu: -1
+  motion_cpu: -1
+  safety_cpu: -1
+
 estop:
   enabled: true
   chip: /dev/gpiochip6

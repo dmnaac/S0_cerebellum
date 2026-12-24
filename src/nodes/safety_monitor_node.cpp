@@ -7,28 +7,64 @@
 #include <quad/rl_action_t.hpp>
 #include <quad/robot_state_t.hpp>
 #include <quad/safety_status_t.hpp>
+#include <quad/user_cmd_t.hpp>
 
 #include "core/robot_config.hpp"
 #include "core/robot_model.hpp"
+#include "core/rt_utils.hpp"
 #include "drivers/estop_button.hpp"
 
 #include <Eigen/Core>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <iostream>
 #include <string>
-#include <thread>
 
-// TODO: add joint limits, comm timeout, motor fault handling
+namespace {
 
-// Power board voltage sanity bounds (V). TODO: tune to the actual battery
-// pack and VMBUS ratings once known from bench measurements.
+volatile std::sig_atomic_t g_stop = 0;
+
+void onSignal(int) {
+    g_stop = 1;
+}
+
+uint64_t monotonicUs() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
+// Compute roll and pitch (rad) from unit quaternion [w, x, y, z] (ZYX Euler).
+void quatToRollPitch(const float q[4], double& roll, double& pitch) {
+    double w = q[0], x = q[1], y = q[2], z = q[3];
+    const double n = std::sqrt(w * w + x * x + y * y + z * z);
+    if (n < 1e-6 || !std::isfinite(n)) {
+        roll = 0.0;
+        pitch = 0.0;
+        return;
+    }
+    w /= n;
+    x /= n;
+    y /= n;
+    z /= n;
+
+    const double sinr_cosp = 2.0 * (w * x + y * z);
+    const double cosr_cosp = 1.0 - 2.0 * (x * x + y * y);
+    roll = std::atan2(sinr_cosp, cosr_cosp);
+
+    const double sinp = std::clamp(2.0 * (w * y - z * x), -1.0, 1.0);
+    pitch = std::asin(sinp);
+}
+
+// Power board voltage sanity bounds (V).
 constexpr float POWER_VOLT_MIN = 18.0f;
 constexpr float POWER_VOLT_MAX = 60.0f;
 constexpr uint64_t POWER_STATUS_TIMEOUT_US = 500000;  // 500 ms
 
-// BMS thresholds. TODO: tune to the actual pack once bench data is available.
+// BMS thresholds.
 constexpr uint64_t BATTERY_STATUS_TIMEOUT_US = 3000000;  // 3 s
 constexpr int8_t BATTERY_RSOC_WARN = 20;
 constexpr int8_t BATTERY_RSOC_CRITICAL = 10;
@@ -36,9 +72,11 @@ constexpr float BATTERY_CELL_DIFF_MAX_MV = 200.0f;
 
 // Power board fault bits (see drivers/power_board_types.hpp)
 constexpr int32_t POWER_FAULT_CRITICAL_MASK =
-    (1 << 0) |  // 电源芯片过流
-    (1 << 1) |  // 电源芯片过温
-    (1 << 2);   // 电源板过温 (100 degC)
+    (1 << 0) |  // power chip overcurrent
+    (1 << 1) |  // power chip overtemp
+    (1 << 2);   // power board overtemp (100 degC)
+
+} // namespace
 
 struct SafetyContext {
     lcm::LCM lcm;
@@ -49,6 +87,7 @@ struct SafetyContext {
     quad::joint_state_t latest_joints{};
     quad::motor_cmd_t latest_motor_cmd{};
     quad::rl_action_t latest_action{};
+    quad::user_cmd_t latest_user_cmd{};
     quad::power_status_t latest_power{};
     quad::battery_status_t latest_battery{};
     quad::safety_status_t status{};
@@ -57,9 +96,14 @@ struct SafetyContext {
     Eigen::VectorXd dq_curr;
     Eigen::VectorXd tau_curr;
 
+    uint64_t last_imu_time = 0;
+    bool imu_received = false;
     uint64_t last_motor_cmd_time = 0;
+    bool motor_cmd_received = false;
     uint64_t last_joint_state_time = 0;
     bool joint_state_received = false;
+    uint64_t last_user_cmd_time = 0;
+    bool user_cmd_received = false;
     uint64_t last_power_status_time = 0;
     bool power_status_received = false;
     uint64_t last_battery_time = 0;
@@ -67,87 +111,109 @@ struct SafetyContext {
     bool estop_enabled = false;
 };
 
-void imuHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void imuHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                 const quad::imu_t* msg, SafetyContext* ctx) {
     ctx->latest_imu = *msg;
+    ctx->last_imu_time = monotonicUs();
+    ctx->imu_received = true;
 }
 
-void jointHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void jointHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                   const quad::joint_state_t* msg, SafetyContext* ctx) {
     ctx->latest_joints = *msg;
-    ctx->last_joint_state_time = msg->utime;
+    ctx->last_joint_state_time = monotonicUs();
     ctx->joint_state_received = true;
 }
 
-void motorCmdHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void motorCmdHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                      const quad::motor_cmd_t* msg, SafetyContext* ctx) {
     ctx->latest_motor_cmd = *msg;
-    ctx->last_motor_cmd_time = msg->utime;
+    ctx->last_motor_cmd_time = monotonicUs();
+    ctx->motor_cmd_received = true;
 }
 
-void actionHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void actionHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                    const quad::rl_action_t* msg, SafetyContext* ctx) {
     ctx->latest_action = *msg;
 }
 
-void powerStatusHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void userCmdHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
+                    const quad::user_cmd_t* msg, SafetyContext* ctx) {
+    ctx->latest_user_cmd = *msg;
+    ctx->last_user_cmd_time = monotonicUs();
+    ctx->user_cmd_received = true;
+}
+
+void powerStatusHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                         const quad::power_status_t* msg, SafetyContext* ctx) {
     ctx->latest_power = *msg;
-    ctx->last_power_status_time = msg->utime;
+    ctx->last_power_status_time = monotonicUs();
     ctx->power_status_received = true;
 }
 
-void batteryStatusHandler(const lcm::ReceiveBuffer* rbuf, const std::string& channel,
+void batteryStatusHandler(const lcm::ReceiveBuffer* /*rbuf*/, const std::string& /*channel*/,
                           const quad::battery_status_t* msg, SafetyContext* ctx) {
     ctx->latest_battery = *msg;
-    ctx->last_battery_time = msg->utime;
+    ctx->last_battery_time = monotonicUs();
     ctx->battery_received = true;
 }
 
-void raiseLevel(SafetyContext& ctx, int level, const char* message) {
+void raiseLevel(SafetyContext& ctx, int level, const char* message,
+                bool trigger_estop = false, bool trigger_edamp = false) {
     if (level > ctx.status.level) {
         ctx.status.level = static_cast<int8_t>(level);
         ctx.status.message = message;
     }
-    if (level >= 2) {
+    if (trigger_estop || (level >= 2 && !trigger_edamp)) {
         ctx.status.e_stop = true;
+    }
+    if (trigger_edamp) {
+        ctx.status.e_damp = true;
     }
 }
 
 void checkSafety(SafetyContext& ctx) {
-    auto now_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                      std::chrono::steady_clock::now().time_since_epoch())
-                      .count();
+    const uint64_t now_us = monotonicUs();
 
     ctx.status.e_stop = false;
+    ctx.status.e_damp = false;
     ctx.status.comm_timeout = false;
     ctx.status.level = 0;
     ctx.status.message = "OK";
 
-    // Communication timeout check
-    if (now_us - ctx.last_motor_cmd_time > ctx.config.comm_timeout_us ||
-        now_us - ctx.last_joint_state_time > ctx.config.comm_timeout_us) {
+    // 1. Communication timeout check (only after active streams begin, triggers controlled EDAMP)
+    const bool cmd_timed_out =
+        ctx.motor_cmd_received && (now_us - ctx.last_motor_cmd_time > ctx.config.comm_timeout_us);
+    const bool joint_timed_out =
+        ctx.joint_state_received && (now_us - ctx.last_joint_state_time > ctx.config.comm_timeout_us);
+    if (cmd_timed_out || joint_timed_out) {
         ctx.status.comm_timeout = true;
-        raiseLevel(ctx, 2, "Communication timeout");
+        raiseLevel(ctx, 2, "Communication timeout", /*e_stop=*/false, /*e_damp=*/true);
     }
 
-    // Attitude check (placeholder quaternion to roll/pitch)
-    // TODO: compute roll/pitch from quaternion
-    // if (std::abs(roll) > 0.785 || std::abs(pitch) > 0.785) {
-    //     ctx.status.level = 2;
-    //     ctx.status.message = "Attitude out of range";
-    //     ctx.status.e_stop = true;
-    // }
+    // 2. Attitude (roll / pitch) protection from trunk-aligned IMU quaternion
+    if (ctx.imu_received) {
+        double roll = 0.0, pitch = 0.0;
+        quatToRollPitch(ctx.latest_imu.quaternion, roll, pitch);
+        if (std::abs(roll) > ctx.config.max_roll || std::abs(pitch) > ctx.config.max_pitch) {
+            raiseLevel(ctx, 2, "Attitude out of range", /*e_stop=*/true, /*e_damp=*/true);
+        }
+    }
 
-    // Motor fault and URDF joint limit checks (limit violation triggers E-Stop;
-    // continuous wheel joints automatically bypass position limits in RobotModel).
+    // 3. RC / operator kill switch & link-loss failsafe
+    if (ctx.user_cmd_received && ctx.latest_user_cmd.e_stop) {
+        raiseLevel(ctx, 2, "RC E-stop / failsafe", /*e_stop=*/true, /*e_damp=*/true);
+    }
+
+    // 4. Motor fault and URDF joint limit checks (limit violation triggers E-Stop;
+    //    continuous wheel joints automatically bypass position limits in RobotModel).
     const int n = ctx.model.numActuatedJoints();
     const int jn = ctx.joint_state_received
                        ? std::min<int>(n, std::max(0, ctx.latest_joints.num_joints))
                        : 0;
     for (int i = 0; i < jn && i < static_cast<int>(ctx.latest_joints.error.size()); ++i) {
         if (ctx.latest_joints.error[i] != 0) {
-            raiseLevel(ctx, 2, "Motor fault detected");
+            raiseLevel(ctx, 2, "Motor fault detected", /*e_stop=*/true, /*e_damp=*/true);
             break;
         }
     }
@@ -168,26 +234,22 @@ void checkSafety(SafetyContext& ctx) {
         }
         int bad_idx = ctx.model.checkPositionLimits(ctx.q_curr);
         if (bad_idx >= 0) {
-            std::string msg = "Joint position limit exceeded: " +
-                              ctx.model.jointNames()[bad_idx];
-            raiseLevel(ctx, 2, msg.c_str());
+            std::string msg = "Joint position limit exceeded: " + ctx.model.jointNames()[bad_idx];
+            raiseLevel(ctx, 2, msg.c_str(), /*e_stop=*/true, /*e_damp=*/true);
         } else if ((bad_idx = ctx.model.checkVelocityLimits(ctx.dq_curr)) >= 0) {
-            std::string msg = "Joint velocity limit exceeded: " +
-                              ctx.model.jointNames()[bad_idx];
-            raiseLevel(ctx, 2, msg.c_str());
+            std::string msg = "Joint velocity limit exceeded: " + ctx.model.jointNames()[bad_idx];
+            raiseLevel(ctx, 2, msg.c_str(), /*e_stop=*/true, /*e_damp=*/true);
         } else if ((bad_idx = ctx.model.checkTorqueLimits(ctx.tau_curr)) >= 0) {
-            std::string msg = "Joint torque limit exceeded: " +
-                              ctx.model.jointNames()[bad_idx];
-            raiseLevel(ctx, 2, msg.c_str());
+            std::string msg = "Joint torque limit exceeded: " + ctx.model.jointNames()[bad_idx];
+            raiseLevel(ctx, 2, msg.c_str(), /*e_stop=*/true, /*e_damp=*/true);
         }
     }
 
-    // Power board checks
+    // 5. Power board checks
     if (ctx.power_status_received) {
         int32_t faults = ctx.latest_power.fault_bits & 0x7FFF;  // bit0~14
-
         if ((faults & POWER_FAULT_CRITICAL_MASK) != 0) {
-            raiseLevel(ctx, 2, "Power board critical fault");
+            raiseLevel(ctx, 2, "Power board critical fault", /*e_stop=*/true, /*e_damp=*/false);
         } else if (faults != 0) {
             raiseLevel(ctx, 1, "Power board warning fault");
         }
@@ -204,10 +266,10 @@ void checkSafety(SafetyContext& ctx) {
         }
     }
 
-    // BMS checks
+    // 6. BMS checks
     if (ctx.battery_received) {
         if (ctx.latest_battery.protection_bits != 0) {
-            raiseLevel(ctx, 2, "BMS protection active");
+            raiseLevel(ctx, 2, "BMS protection active", /*e_stop=*/true, /*e_damp=*/false);
         }
         if (ctx.latest_battery.error_code != 0) {
             raiseLevel(ctx, 1, "BMS read error");
@@ -235,6 +297,7 @@ void checkSafety(SafetyContext& ctx) {
         }
     }
 
+    // 7. Physical E-stop button (highest priority hard stop)
     ctx.status.estop_pressed = ctx.estop_enabled && ctx.estop_button.pressed();
     if (ctx.estop_enabled && ctx.estop_button.hasError()) {
         ctx.status.level = 2;
@@ -249,6 +312,9 @@ void checkSafety(SafetyContext& ctx) {
 }
 
 int main(int argc, char** argv) {
+    std::signal(SIGINT, onSignal);
+    std::signal(SIGTERM, onSignal);
+
     std::string config_file = "config/robot.yaml";
     if (argc > 1) {
         config_file = argv[1];
@@ -281,10 +347,17 @@ int main(int argc, char** argv) {
         return -1;
     }
 
+    if (ctx.config.realtime.enable_rt) {
+        cerebellum::core::configureRealtimeThread(
+            "safety_monitor_node", ctx.config.realtime.safety_priority,
+            ctx.config.realtime.safety_cpu);
+    }
+
     ctx.lcm.subscribeFunction("IMU", &imuHandler, &ctx);
     ctx.lcm.subscribeFunction("JOINT_STATE", &jointHandler, &ctx);
     ctx.lcm.subscribeFunction("MOTOR_CMD", &motorCmdHandler, &ctx);
     ctx.lcm.subscribeFunction("RL_ACTION", &actionHandler, &ctx);
+    ctx.lcm.subscribeFunction("USER_CMD", &userCmdHandler, &ctx);
     ctx.lcm.subscribeFunction("POWER_STATUS", &powerStatusHandler, &ctx);
     ctx.lcm.subscribeFunction("BATTERY_STATUS", &batteryStatusHandler, &ctx);
 
@@ -293,8 +366,11 @@ int main(int argc, char** argv) {
               << ", joints=" << n << ", wheels=" << ctx.model.numWheelJoints()
               << ")" << std::endl;
 
-    while (true) {
-        auto start = std::chrono::steady_clock::now();
+    cerebellum::core::RealtimeLoopTimer timer(1000.0, "safety_monitor_node");
+    std::string last_fault_msg;
+
+    while (!g_stop) {
+        timer.beginIteration();
 
         ctx.lcm.handleTimeout(0);
         if (ctx.estop_enabled) {
@@ -305,17 +381,19 @@ int main(int argc, char** argv) {
             }
         }
         checkSafety(ctx);
-        ctx.status.utime = std::chrono::duration_cast<std::chrono::microseconds>(
-                               std::chrono::steady_clock::now().time_since_epoch())
-                               .count();
+        ctx.status.utime = static_cast<int64_t>(monotonicUs());
         ctx.lcm.publish("SAFETY_STATUS", &ctx.status);
 
-        if (ctx.status.e_stop) {
-            std::cerr << "E-STOP: " << ctx.status.message << std::endl;
-            // TODO: trigger hardware/software emergency stop
+        if ((ctx.status.e_stop || ctx.status.e_damp) && ctx.status.message != last_fault_msg) {
+            std::cerr << (ctx.status.e_stop ? "E-STOP: " : "E-DAMP: ")
+                      << ctx.status.message << std::endl;
+            last_fault_msg = ctx.status.message;
+        } else if (!ctx.status.e_stop && !ctx.status.e_damp && !last_fault_msg.empty()) {
+            std::cout << "safety_monitor_node: safety status returned to OK" << std::endl;
+            last_fault_msg.clear();
         }
 
-        std::this_thread::sleep_until(start + std::chrono::microseconds(1000)); // 1kHz
+        timer.endIterationAndWait();
     }
 
     return 0;

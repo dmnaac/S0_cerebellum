@@ -300,8 +300,15 @@ void testWheeledLegged(const std::string& wheeled_cfg_path,
             sdata.joint_nominal_y[i] = static_cast<float>(model.getJointNominalYInBase(i));
         }
 
-        // Static 'stand': wheels actively brake in VELOCITY mode with kp=0, dq=0
+        // Safe startup in 'passive': pure damping with kp=0
         cerebellum::core::StateOutput out;
+        expect(sm.getCurrentState() == "passive", "wheeled initial state is passive");
+        expect(sm.update(sdata, out) && out.is_valid, "wheeled passive state update");
+        expectNear(out.kp[0], 0.0, 1e-6, "passive LF_HIP kp == 0");
+
+        // Transition to static 'stand': legs in POSITION_PD, wheels brake in VELOCITY mode
+        expect(sm.requestState("stand", sdata), "request transition passive -> stand");
+        sdata.dt = 0.6f;  // complete stand transition (0.5s)
         expect(sm.update(sdata, out) && out.is_valid, "wheeled stand state update");
         expect(out.control_mode[0] == cerebellum::core::JointControlMode::POSITION_PD,
                "stand LF_HIP uses POSITION_PD");
